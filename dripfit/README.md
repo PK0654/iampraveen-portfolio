@@ -26,7 +26,8 @@ Import the repository and set **Root Directory** to `dripfit`. `vercel.json` set
 | `src/ui/` | Sheets, dialogs, coach marks, camera, cut-out editor, score gauge |
 | `src/art/` | Drawn garments for the Basics Rack, and Stylo |
 | `src/lib/vision.ts` | Cut-out and garment recognition, on the device |
-| `src/lib/engine.ts` | Outfit building, Drip Score, gap finder, Stylo's rules |
+| `src/lib/engine.ts`, `src/lib/rules.ts` | Outfit building, Drip Score, gap finder, Stylo; what clashes and what suits an occasion |
+| `src/data/india.ts` | Regions, usual weather, festival dates (check each year) |
 | `src/lib/store.ts` | App state in `localStorage` |
 | `src/lib/images.ts` | Photos in IndexedDB, colour reading |
 | `src/data/` | Colours, categories, basics, sample people, feature status, feature switches |
@@ -36,6 +37,15 @@ Import the repository and set **Root Directory** to `dripfit`. `vercel.json` set
 To bring the Scene tab back, set `scene: true` in `src/data/flags.ts`.
 
 Menswear is the default audience. Onboarding and Profile also offer women's and everyone; add categories and garment types in `src/data/taxonomy.ts`.
+
+## Two views of an outfit
+
+- **My clothes** shows the owner's own photos. Each picture is found by the item's ID. If a photo is lost, the app says so and never draws a stand-in.
+- **3D preview** shows 3D stand-ins of the same type, colour and pattern, always labelled approximate.
+
+## Drip Score
+
+A set of styling rules, not an AI model: occasion, colour, fit and shape, dress code, weather and balance, plus the owner's colours when Drip DNA is set. Each part gives its reason. Clashing pieces cap the score at 50 and clothes wrong for the occasion at 62.
 
 ## More
 

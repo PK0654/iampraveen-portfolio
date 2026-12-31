@@ -1,7 +1,7 @@
 # trains the small network in public/vision/garments.json and prints its accuracy on held-out photos
 import numpy as np,csv,json,base64,sys,glob
 z=np.load('lab0.npz',allow_pickle=True);K=[str(k) for k in z['K']];rows=list(csv.reader(open('oi/pick.csv')));lab=np.load('lab.npy')
-CAT={'tops':['polo','knit','turtleneck','tank'],'shirts':['shirt','camp'],'tshirts':['tee'],'trousers':['chinos','trousers','cargos','joggers'],'jeans':['jeans'],'shorts':['shorts'],'footwear':['sneakers','hightops','loafers','derbies','boots','sandals'],'outerwear':['hoodie','bomber','blazer','denimjacket','overshirt','coat','puffer','gilet'],'ethnic':['kurta'],'dresses':['dress','skirt'],'accessories':['watch','belt','glasses','cap','beanie','bucket','backpack','tote','crossbody','tie','scarf','necklace','bracelet','ring'],'others':['other']}
+CAT={'tops':['polo','tee','tank'],'shirts':['shirt','camp'],'bottoms':['chinos','trousers','cargos'],'denim':['jeans'],'casual':['joggers','shorts'],'outerwear':['hoodie','knit','turtleneck'],'jackets':['bomber','denimjacket','overshirt','coat','puffer'],'formalwear':['blazer','gilet'],'ethnic':['kurta'],'footwear':['sneakers','hightops','loafers','derbies','boots','sandals'],'dresses':['dress','skirt'],'accessories':['watch','belt','glasses','cap','beanie','bucket','backpack','tote','crossbody','tie','scarf','necklace','bracelet','ring'],'others':['other']}
 C=list(CAT);c_of=np.array([next(i for i,c in enumerate(C) if k in CAT[c]) for k in K])
 st=np.r_[0,np.cumsum(z['sizes'])];S=z['s'];sc=lambda k:S[:,st[K.index(k)]:st[K.index(k)+1]].max(1)
 cg=lab==K.index('cargos');weak=cg&(sc('cargos')-np.maximum(sc('chinos'),sc('trousers'))<.02);lab=lab.copy();lab[weak]=K.index('chinos');print('cargos->chinos',weak.sum(),'left',(lab==K.index('cargos')).sum())
@@ -21,7 +21,7 @@ def run(h,pw,wd,ep_=22,mix=.2):
     net.eval()
     with torch.no_grad():
         lg=net(X[~T]*30);cy=ct[Y[~T]];best=min((float(nn.functional.nll_loss(torch.log((torch.softmax(lg/t,1)@M).clamp(1e-8)),cy)),t) for t in np.arange(.4,3,.1));P=torch.softmax(lg/best[1],1)@M;pr=P.argmax(1);rec=[float((pr[cy==i]==i).float().mean()) for i in range(len(C)) if (cy==i).any()];s,_=P.sort(1,descending=True);ok=(s[:,0]>=.7)&(s[:,0]-s[:,1]>=.25)
-    print(h,pw,wd,'acc',round(float((pr==cy).float().mean()),3),'macro',round(np.mean(rec),3),'nll',round(best[0],3),'sure',round(float(ok.float().mean()),2),round(float((pr==cy)[ok].float().mean()),3),[round(r,2) for r in rec],flush=True);return net,best[1]
+    print(h,pw,wd,'acc',round(float((pr==cy).float().mean()),3),'macro',round(np.mean(rec),3),'nll',round(best[0],3),'sure',round(float(ok.float().mean()),2),round(float((pr==cy)[ok].float().mean()),3),[round(r,2) for r in rec],'subcategory',round(float((lg.argmax(1)==Y[~T]).float().mean()),3),'sure of it',round(float((torch.softmax(lg/best[1],1).max(1)[0]>=.6).float().mean()),2),round(float((lg.argmax(1)==Y[~T])[torch.softmax(lg/best[1],1).max(1)[0]>=.6].float().mean()),3),flush=True);return net,best[1]
 import json,base64
 net,t=run(384,.7,.3);a,b=net[1],net[4]
 def q8(W):s=W.abs().amax(1,keepdim=True)/127;return base64.b64encode((W/s).round().to(torch.int8).numpy().tobytes()).decode(),[round(float(v),8) for v in s[:,0]]

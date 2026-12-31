@@ -4,8 +4,9 @@
  * Nothing is uploaded. Both load on first use.
  */
 import type { ImageEmbedder, InteractiveSegmenter } from '@mediapipe/tasks-vision';
-import { CATEGORIES, KINDS, type Kind } from '../data/taxonomy';
+import { CATEGORIES, KINDS, type Audience, type Kind } from '../data/taxonomy';
 import { crop, floodFill } from './images';
+import { twoLegs } from './look';
 
 const asset = (f: string) => new URL('vision/' + f, document.baseURI).href;
 const files = { wasmLoaderPath: '', wasmBinaryPath: '' };
@@ -108,7 +109,7 @@ export async function smartCut(src: HTMLCanvasElement, tap?: { x: number; y: num
 
 /* ---- what is it? ---- */
 export type Guess = { kind: Kind; p: number };
-export type Detection = { best: Guess[]; sure: boolean; from: 'model' | 'shape' };
+export type Detection = { best: Guess[]; sure: boolean; from: 'model' | 'shape'; /** the category is clear but the type inside it needs a look */ loose?: boolean };
 /** Fit a picture into a white square without stretching it: the exact framing the classifier was trained on. */
 export function squareUp(c: HTMLCanvasElement, n = 224) { const o = document.createElement('canvas'); o.width = o.height = n; const g = o.getContext('2d', { willReadFrequently: true })!, k = n / Math.max(c.width, c.height); g.fillStyle = '#fff'; g.fillRect(0, 0, n, n); g.imageSmoothingQuality = 'high'; g.drawImage(c, (n - c.width * k) / 2, (n - c.height * k) / 2, c.width * k, c.height * k); return o; }
 export async function embed(c: HTMLCanvasElement) { const e = await embedder(); return Float32Array.from(e.embed(squareUp(c)).embeddings[0].floatEmbedding!); }
@@ -120,11 +121,16 @@ export function classify(v: Float32Array[], h: Net): Detection {
   return { best, sure: false, from: 'model' };
 }
 /** Look at the piece twice (in the photo, and cut out on white), then answer with a calibrated confidence. */
-export async function detect(src: HTMLCanvasElement, cut?: Cut | null): Promise<Detection> {
+export async function detect(src: HTMLCanvasElement, cut?: Cut | null, audience: Audience = 'all'): Promise<Detection> {
   try {
     const h = await head(), views = [cut ? crop(src, ...frame(src, cut.box)) : src, ...(cut ? [cut.canvas] : [])], v: Float32Array[] = []; for (const x of views) v.push(await embed(x));
-    const r = classify(v, h), byCat = groups(r.best); return { ...r, sure: byCat[0].p >= h.sure && byCat[0].p - (byCat[1]?.p ?? 0) >= h.margin && byCat[0].id !== 'others' };
+    return decide(classify(v, h).best, h, { audience, legs: !!cut && twoLegs(cut.canvas) });
   } catch (e) { console.warn('Classifier unavailable; asking the owner instead.', e); return { best: (Object.keys(KINDS) as Kind[]).filter((k) => k !== 'other').map((kind) => ({ kind, p: 0 })), sure: false, from: 'shape' }; }
+}
+/** Turn raw guesses into an answer. A skirt or dress is ruled out when the wardrobe has none, and when the piece plainly has two legs. */
+export function decide(raw: Guess[], h: Pick<Head, 'sure' | 'margin'>, o: { audience?: Audience; legs?: boolean } = {}): Detection {
+  let best = raw.filter((g) => !(['dress', 'skirt'].includes(g.kind) && (o.audience === 'men' || o.legs))); const sum = best.reduce((a, b) => a + b.p, 0) || 1, lost = 1 - sum; best = best.map((g) => ({ ...g, p: g.p / sum }));
+  const by = groups(best), top = by[0], kind = best.find((g) => g.kind === top.kind)!; return { best, from: 'model', sure: lost < 0.5 && top.p >= h.sure && top.p - (by[1]?.p ?? 0) >= h.margin && top.id !== 'others', loose: kind.p < 0.6 };
 }
 const frame = (c: HTMLCanvasElement, b: Box): [number, number, number, number] => { const p = 0.04, x = Math.max(0, b.x - b.w * p), y = Math.max(0, b.y - b.h * p), X = Math.min(1, b.x + b.w * (1 + p)), Y = Math.min(1, b.y + b.h * (1 + p)); return [x * c.width, y * c.height, (X - x) * c.width, (Y - y) * c.height]; };
 /** Add kinds up into categories: being unsure between boots and derbies is still sure about Footwear. */

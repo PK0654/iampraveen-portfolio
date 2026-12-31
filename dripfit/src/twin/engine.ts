@@ -6,8 +6,8 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import type { Build, Item } from '../lib/store';
 import { shade } from '../lib/color';
 import { cloth, eye, hair, skin, type Part, type Reveal } from './materials';
-import { assetFor, hasModel, twinUrl } from './assets';
-import { swatchOf } from './swatch';
+import { assetFor, twinUrl, wornAs, type Worn } from './assets';
+import { graphicOf, printOf, swatchOf } from './swatch';
 
 export type Look = { sex: 'male' | 'female'; build: Build; skin: string; hair: string; eyes: string; hairStyle: string; beard: string; items: Item[] };
 type Prim = { base: Float32Array; morph: Record<string, Float32Array>; index: ArrayLike<number>; uv: T.BufferAttribute; mat: T.BufferAttribute; part: Part; ids?: Uint16Array };
@@ -68,9 +68,11 @@ function renderer() {
 const texture = (path: string) => { let p = tex.get(path); if (!p) { p = new T.TextureLoader().loadAsync(twinUrl(path)).then((t) => { t.flipY = false; t.colorSpace = T.NoColorSpace; t.anisotropy = 4; return t; }); p.catch(() => tex.delete(path)); tex.set(path, p); } return p; };
 const views = new Set<Stage>();
 /** Which layer a piece sits on, bottom up, in metres of depth. */
-const LAYER = (k: string) => (SHOES.includes(k) ? 0 : ['jeans', 'chinos', 'trousers', 'cargos', 'joggers', 'shorts', 'skirt'].includes(k) ? 0.012 : k === 'belt' ? 0.014 : ['tie', 'necklace'].includes(k) ? 0.05 : OUTER.includes(k) ? 0.074 : ['scarf', 'backpack', 'crossbody', 'tote'].includes(k) ? 0.086 : ['watch', 'bracelet', 'ring', 'glasses', 'cap', 'beanie', 'bucket'].includes(k) ? 0 : 0.045);
-const OUTER = ['bomber', 'blazer', 'denimjacket', 'overshirt', 'coat', 'puffer', 'gilet'], HATS: Record<string, number> = { cap: 0.062, beanie: 0.05, bucket: 0.062 }, SHOES = ['sneakers', 'hightops', 'loafers', 'derbies', 'boots', 'sandals'];
-export const lookKey = (l: Look) => [l.sex, l.build, l.skin, l.hair, l.eyes, l.hairStyle, l.beard, ...l.items.map((i) => [i.id, i.kind, i.color, i.color2, i.pattern, i.material, i.img].join(':')).sort()].join('|');
+const LAYER = (k: string) => (SHOES.includes(k) ? 0 : BOTTOMS.includes(k) ? 0.012 : k === 'belt' ? 0.014 : ['tie', 'necklace'].includes(k) ? 0.05 : OUTER.includes(k) ? 0.074 : ['scarf', 'backpack', 'crossbody', 'tote'].includes(k) ? 0.086 : ['watch', 'bracelet', 'ring', 'glasses', 'cap', 'beanie', 'bucket'].includes(k) ? 0 : 0.045);
+const BOTTOMS = ['jeans', 'chinos', 'trousers', 'cargos', 'joggers', 'shorts', 'skirt', 'dhoti'], TOPS = ['tee', 'tank', 'polo', 'henley', 'camp', 'shirt', 'knit', 'turtleneck', 'hoodie', 'kurta', 'dress'], OUTER = ['bomber', 'blazer', 'denimjacket', 'overshirt', 'coat', 'puffer', 'gilet', 'cardigan'], HATS: Record<string, number> = { cap: 0.062, beanie: 0.05, bucket: 0.062 }, SHOES = ['sneakers', 'hightops', 'loafers', 'derbies', 'boots', 'sandals'];
+/** One garment per place on the body, so trousers and a skirt can never be drawn at once and what is shown is always what was picked first. */
+function dressed(l: Item[]): Worn[] { const seen = new Set<string>(), out: Worn[] = []; for (const i of l) for (const w of wornAs(i)) { const at = BOTTOMS.includes(w.kind) ? 'bottom' : TOPS.includes(w.kind) ? 'top' : OUTER.includes(w.kind) ? 'outer' : SHOES.includes(w.kind) ? 'shoes' : w.kind in HATS ? 'hat' : w.kind; if (seen.has(at) || (at === 'bottom' && seen.has('dress'))) continue; seen.add(at); if (w.kind === 'dress') { seen.add('bottom'); seen.add('dress'); const b = out.findIndex((x) => BOTTOMS.includes(x.kind)); if (b >= 0) out.splice(b, 1); } out.push(w); } return out; }
+export const lookKey = (l: Look) => [l.sex, l.build, l.skin, l.hair, l.eyes, l.hairStyle, l.beard, ...l.items.map((i) => [i.id, i.kind, i.color, i.color2, i.pattern, i.material, i.img, i.model, i.print].join(':')).sort()].join('|');
 
 export class Stage {
   scene = new T.Scene(); cam = new T.PerspectiveCamera(24, 1, 0.1, 30); rig = new T.Group(); body = new T.Group(); clothes = new Map<string, T.Group>(); hairG: T.Group | null = null;
@@ -88,9 +90,9 @@ export class Stage {
   async show(l: Look, animate = true) {
     const k = lookKey(l); if (k === this.key) return; const mine = ++this.token; this.setBusy(true);
     try {
-      const items = l.items.filter((i) => hasModel(i.kind)).filter((i, x, a) => a.findIndex((y) => y.kind === i.kind) === x), outer = items.find((i) => OUTER.includes(i.kind));
-      const [bodyM, sk, mk, hr, brd, ...ms] = await Promise.all([load(`${l.sex}/body.glb`), texture(`${l.sex}/skin.webp`), texture(`${l.sex}/mask.webp`), l.hairStyle === 'none' ? null : load(`${l.sex}/hair-${l.hairStyle}.glb`), l.beard === 'none' || l.sex === 'female' ? null : load(`male/hair-${l.beard}.glb`), ...items.map((i) => load(assetFor(l.sex, i.kind)))]);
-      const sw = await Promise.all(items.map((i) => (i.img && i.pattern !== 'plain' ? swatchOf(i.img) : null)));
+      const items = dressed(l.items), outer = items.find((i) => OUTER.includes(i.kind));
+      const [bodyM, sk, mk, hr, brd, ...ms] = await Promise.all([load(`${l.sex}/body.glb`), texture(`${l.sex}/skin.webp`), texture(`${l.sex}/mask.webp`), l.hairStyle === 'none' ? null : load(`${l.sex}/hair-${l.hairStyle}.glb`), l.beard === 'none' || l.sex === 'female' ? null : load(`male/hair-${l.beard}.glb`), ...items.map((i) => load(assetFor(l.sex, i)))]);
+      const sw = await Promise.all(items.map((i) => (i.print ? printOf(i.print) : i.img && !['plain', 'graphic'].includes(i.pattern) ? swatchOf(i.img) : null))), dec = await Promise.all(items.map((i) => (i.img && i.pattern === 'graphic' && TOPS.includes(i.kind) ? graphicOf(i.img, i.color) : null)));
       if (mine !== this.token) return; renderer(); this.scene.environment = env; this.scene.environmentIntensity = 0.5;
       const bk = [l.sex, l.build, l.skin, l.hair, l.eyes, l.hairStyle, l.beard].join(), changed = bk !== this.bodyKey, first = !this.bodyKey, ex = bodyM.extras as { heights: Record<string, number>; eye: number[] };
       this.height = ex.heights[l.build] ?? 1.76; this.eyeY = ex.eye[1] * (this.height / ex.heights.regular); this.lift = items.some((i) => SHOES.includes(i.kind)) ? 0.022 : 0;
@@ -108,21 +110,21 @@ export class Stage {
         for (const h of [hr, brd]) if (h) { const p = h.prims[0], g = new T.BufferGeometry(), n = new Float32Array(p.mat.count * 3), f = (h.extras.fit as Record<string, number[]>)[l.build]; for (let i = 0; i < p.mat.count; i++) { n[i * 3] = p.mat.getX(i) * 2 - 1; n[i * 3 + 1] = p.mat.getY(i) * 2 - 1; n[i * 3 + 2] = p.mat.getZ(i) * 2 - 1; } g.setAttribute('position', new T.BufferAttribute(p.base, 3)); g.setAttribute('normal', new T.BufferAttribute(n, 3)); g.setAttribute('uv', p.uv); g.setIndex(new T.BufferAttribute(p.index as Uint32Array, 1)); const m = new T.Mesh(g, hair(h === brd ? shade(l.hair, -0.12) : l.hair, h === hr ? ex.eye[1] - 0.09 : -9, h === brd)); m.castShadow = h === hr; m.receiveShadow = true; m.userData.scalp = h === hr; if (f) { m.scale.setScalar(f[0]); m.position.set(f[1], f[2], f[3]); } this.hairG.add(m); }
         this.body.add(this.hairG); this.bodyKey = bk;
       } else if (old) { old.geometry.dispose(); old.geometry = g0; }
-      const inner = items.find((i) => ['tee', 'tank', 'polo', 'camp', 'shirt', 'knit', 'turtleneck', 'hoodie', 'kurta', 'dress'].includes(i.kind)); (((this.body.children[0] as T.Mesh).material as T.Material).userData.top as { value: T.Color }).value.set(inner?.color ?? '#c9ccd1');
+      const inner = items.find((i) => TOPS.includes(i.kind)); (((this.body.children[0] as T.Mesh).material as T.Material).userData.top as { value: T.Color }).value.set(inner?.color ?? '#c9ccd1');
       const hat = items.find((i) => i.kind in HATS); this.hairG?.children.forEach((c) => { const m = c as T.Mesh; if (m.userData.scalp) ((m.material as T.Material).userData.clip as { value: number }).value = hat ? ex.eye[1] + HATS[hat.kind] - 0.004 : 99; });
       // clothes: keep what stays, wipe in what is new
-      const want = new Map<string, { it: Item; m: (typeof ms)[number]; sw: (typeof sw)[number]; under: boolean }>(items.map((it, i) => { const under = !!outer && outer.kind !== 'gilet' && it !== outer; return [`${l.sex}|${l.build}|${it.kind}|${it.color}|${it.color2}|${it.pattern}|${it.material}|${it.img ?? ''}|${under}`, { it, m: ms[i], sw: sw[i], under }] as const; }));
+      const want = new Map<string, { it: Worn; m: (typeof ms)[number]; sw: (typeof sw)[number]; dc: (typeof dec)[number]; under: boolean }>(items.map((it, i) => { const under = !!outer && outer.kind !== 'gilet' && it !== outer; return [`${l.sex}|${l.build}|${it.kind}|${it.color}|${it.color2}|${it.pattern}|${it.material}|${it.img ?? ''}|${it.model ?? ''}|${it.print ?? ''}|${under}`, { it, m: ms[i], sw: sw[i], dc: dec[i], under }] as const; }));
       for (const [id, g] of this.clothes) if (!want.has(id)) { this.rig.remove(g); g.traverse((o) => ((o as T.Mesh).material as T.Material | undefined)?.dispose()); this.clothes.delete(id); }
-      for (const [id, { it, m, sw: s, under }] of want) {
-        if (this.clothes.has(id)) continue; const path = assetFor(l.sex, it.kind), g = new T.Group(), gs = fit(path, m, l.build, under), box = new T.Box3(); gs.forEach((x) => { x.computeBoundingBox(); box.union(x.boundingBox!); });
-        const r = { value: -9 }; if (animate && !changed && !first && !still()) { r.value = box.max.y + 0.01; this.reveals.add({ r, t: 0, from: box.max.y + 0.01, to: box.min.y - 0.06 }); }
-        gs.forEach((x, i) => { const me = new T.Mesh(x, cloth(it, m.prims[i].part, r, s, LAYER(it.kind) + (m.prims[i].part === 3 ? 0.007 : m.prims[i].part ? 0.004 : 0))); me.castShadow = me.receiveShadow = m.prims[i].part !== 6; if (OUTER.includes(it.kind)) me.renderOrder = 1; g.add(me); }); this.rig.add(g); this.clothes.set(id, g);
+      for (const [id, { it, m, sw: s, dc, under }] of want) {
+        if (this.clothes.has(id)) continue; const path = assetFor(l.sex, it), g = new T.Group(), gs = fit(path, m, l.build, under), box = new T.Box3(); gs.forEach((x) => { x.computeBoundingBox(); box.union(x.boundingBox!); });
+        const chest = dc ? { map: dc, box: [-0.185, box.min.y + 0.01, 0.185, this.height * 0.845] as [number, number, number, number], z: 0.02 } : null, r = { value: -9 }; if (animate && !changed && !first && !still()) { r.value = box.max.y + 0.01; this.reveals.add({ r, t: 0, from: box.max.y + 0.01, to: box.min.y - 0.06 }); }
+        gs.forEach((x, i) => { const me = new T.Mesh(x, cloth(it, m.prims[i].part, r, s, LAYER(it.kind) + (m.prims[i].part === 3 ? 0.007 : m.prims[i].part ? 0.004 : 0), chest)); me.castShadow = me.receiveShadow = m.prims[i].part !== 6; if (OUTER.includes(it.kind)) me.renderOrder = 1; g.add(me); }); this.rig.add(g); this.clothes.set(id, g);
       }
       this.key = k; this.dirty = true; if (this.out) this.tick(); this.setBusy(false);
     } catch (e) { if (mine === this.token) { this.setBusy(false); console.error(e); this.opt.onError?.('The 3D model could not load. Check your connection and try again.'); } }
   }
   frame(w: number, h: number) {
-    const full = this.height + 0.14, a = w / h, f = Math.tan((this.cam.fov * Math.PI) / 360), need = Math.max(full / 2 / f, (this.wide ? 0.92 : 0.72) / 2 / f / a), d = need / this.zoom, cy = T.MathUtils.lerp(this.height / 2 + 0.005, this.eyeY - 0.03, Math.min(1, Math.max(0, (this.zoom - 1) / 3))) + this.pan;
+    const full = this.height + 0.25, a = w / h, f = Math.tan((this.cam.fov * Math.PI) / 360), need = Math.max(full / 2 / f, (this.wide ? 0.92 : 0.72) / 2 / f / a), d = need / this.zoom, cy = T.MathUtils.lerp(this.height / 2 + 0.03, this.eyeY - 0.03, Math.min(1, Math.max(0, (this.zoom - 1) / 3))) + this.pan;
     this.cam.aspect = a; this.cam.position.set(0, cy + 0.12 * d * 0.35, d); this.cam.lookAt(0, cy, 0); this.cam.updateProjectionMatrix(); this.rig.rotation.y = this.yaw; this.rig.position.y = this.lift; this.shadow.rotation.z = 0;
   }
   draw(w: number, h: number) { const r = renderer(); if (this.scene.environment !== env) this.scene.environment = env; const s = r.getSize(new T.Vector2()); if (s.x !== w || s.y !== h) r.setSize(w, h, false); this.frame(w, h); r.setClearColor(0, 0); r.render(this.scene, this.cam); return r.domElement; }
@@ -142,7 +144,7 @@ export class Stage {
   dispose() { cancelAnimationFrame(this.raf); this.token++; views.delete(this); this.scene.traverse((o) => { const m = o as T.Mesh; if (m.isMesh) (m.material as T.Material).dispose(); }); (this.body.children[0] as T.Mesh | undefined)?.geometry.dispose(); }
 }
 const still = () => document.documentElement.classList.contains('still') || matchMedia('(prefers-reduced-motion: reduce)').matches;
-export const preload = (l: Look) => Promise.allSettled([load(`${l.sex}/body.glb`), texture(`${l.sex}/skin.webp`), texture(`${l.sex}/mask.webp`), ...l.items.filter((i) => hasModel(i.kind)).map((i) => load(assetFor(l.sex, i.kind)))]);
+export const preload = (l: Look) => Promise.allSettled([load(`${l.sex}/body.glb`), texture(`${l.sex}/skin.webp`), texture(`${l.sex}/mask.webp`), ...dressed(l.items).map((i) => load(assetFor(l.sex, i)))]);
 
 /* Stills for avatars and share cards are renders of the same 3D scene. */
 let snap: Stage | null = null, line: Promise<unknown> = Promise.resolve(); const shots = new Map<string, Promise<string>>();

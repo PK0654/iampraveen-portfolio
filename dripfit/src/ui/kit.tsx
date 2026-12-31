@@ -1,10 +1,10 @@
 import { AnimatePresence, motion, useDragControls } from 'motion/react';
-import { ChevronLeft, X } from 'lucide-react';
+import { ChevronLeft, ImageOff, X } from 'lucide-react';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { award, dropToast, get, set, slotOf, useToasts, type Item, type Outfit, type Placed } from '../lib/store';
 import Garment, { boxOf } from '../art/Garment';
 import { TwinShot } from '../twin/Twin3D';
-import { useImage } from '../lib/images';
+import { useImage, usePhoto } from '../lib/images';
 import { tap } from '../lib/feel';
 import { groupOf } from '../data/taxonomy';
 
@@ -14,7 +14,7 @@ export const useRoute = () => { const h = useSyncExternalStore(subs, () => locat
 export const go = (r: string) => { tap(); location.hash = r; };
 
 /* ---- one stack of sheets for the whole app ---- */
-export type SheetName = 'add' | 'item' | 'edit' | 'folder' | 'stylo' | 'day' | 'tryon' | 'book' | 'settings' | 'plan' | 'fit' | 'dna' | 'arrange' | 'pick' | 'swipe' | 'score' | 'ai' | 'person' | 'invite' | 'service' | 'sell' | 'look' | 'planfit' | 'howto' | 'info';
+export type SheetName = 'add' | 'item' | 'edit' | 'folder' | 'stylo' | 'day' | 'tryon' | 'book' | 'settings' | 'plan' | 'fit' | 'dna' | 'arrange' | 'pick' | 'swipe' | 'score' | 'ai' | 'person' | 'invite' | 'service' | 'sell' | 'look' | 'planfit' | 'howto' | 'info' | 'peek' | 'compare';
 type Open = { key: number; name: SheetName; props: any };
 let stack: Open[] = [], n = 0; const ss = new Set<() => void>(), ping = () => ss.forEach((f) => f());
 export const openSheet = (name: SheetName, props: any = {}) => { tap(); stack = [...stack, { key: ++n, name, props }]; ping(); };
@@ -49,17 +49,21 @@ export function Dialog({ children, onClose, label }: { children: ReactNode; onCl
 export function Toasts() { const ts = useToasts(); return <div className="toasts" role="status" aria-live="polite"><AnimatePresence>{ts.map((t) => <motion.div layout key={t.id} className="toast" initial={{ y: -40, opacity: 0 }} animate={{ y: 0, opacity: 1 }} exit={{ y: -30, opacity: 0 }}>{t.text}{!!t.points && <b>+{t.points} Drip</b>}{t.undo && <button onClick={() => { t.undo!(); dropToast(t.id); }}>Undo</button>}</motion.div>)}</AnimatePresence></div>; }
 export const Tabs = ({ tabs, on, set: s, id }: { tabs: [string, string][]; on: string; set: (t: string) => void; id: string }) => <div className="tabs" role="tablist" data-coach={id}>{tabs.map(([k, l]) => <button key={k} role="tab" aria-selected={on === k} className={on === k ? 'on' : ''} onClick={() => s(k)}>{l}{on === k && <motion.i layoutId={'bar' + id} className="bar" />}</button>)}</div>;
 export const Seg = ({ opts, on, set: s, id }: { opts: [string, ReactNode][]; on: string; set: (t: string) => void; id: string }) => <div className="seg" role="tablist">{opts.map(([k, l]) => <button key={k} role="tab" aria-selected={on === k} className={on === k ? 'on' : ''} onClick={() => { tap(); s(k); }}>{on === k && <motion.i layoutId={'seg' + id} className="blob" />}<span className="row" style={{ gap: 6 }}>{l}</span></button>)}</div>;
+export type View = 'photos' | '3d';
+/** The two ways to see an outfit, always named the same: the real clothes, or a 3D stand-in. */
+export const ViewSwitch = ({ on, set: s }: { on: View; set: (v: View) => void }) => <div className="seg sm viewsw" role="group" aria-label="Show">{([['photos', 'My clothes'], ['3d', '3D preview']] as const).map(([k, l]) => <button key={k} aria-pressed={on === k} className={on === k ? 'on' : ''} onClick={() => { tap(); s(k); }}>{l}</button>)}</div>;
 export const Switch = ({ on, set: s, label }: { on: boolean; set: (b: boolean) => void; label: string }) => <button type="button" role="switch" aria-checked={on} aria-label={label} className="switch" onClick={() => { tap(); s(!on); }} />;
 
 /* ---- art ---- */
-export function ItemArt({ item }: { item: Item }) { const u = useImage(item.img); return item.img ? (u ? <img className="photo" src={u} alt="" draggable={false} /> : <span />) : <Garment {...item} />; }
+/** A piece, exactly as its owner added it. A photographed piece is only ever its own photo, tied to its wardrobe id: if the photo is gone, this says so and never draws a stand-in. */
+export function ItemArt({ item, raw }: { item: Item; raw?: boolean }) { const id = raw ? (item.raw ?? item.img) : item.img, { url, gone } = usePhoto(id); if (!item.img) return <Garment {...item} />; return url ? <img className="photo" src={url} alt="" draggable={false} data-item={item.id} data-img={id} /> : gone ? <span className="gone" data-item={item.id}><ImageOff />Photo missing</span> : <span />; }
 export const ratioOf = (i: Item) => { if (i.img) return i.ratio ?? 1.2; const [w, h] = boxOf(i.kind); return h / w; };
 /** Lays pieces out like a stylist's flat lay. x, y are centres in % of the board; w is % of board width. */
 export function layout(items: Item[], studio = false): Placed[] {
-  const has = (s: string) => items.some((i) => slotOf(i) === s), jacket = has('outer'), side: [number, number][] = [[14, 55], [84, 58], [15, 78], [14, 10], [87, 12], [86, 40], [50, 7]]; let e = 0;
+  const has = (s: string) => items.some((i) => slotOf(i) === s), jacket = has('outer') || items.some((i) => i.kind === 'suit'), side: [number, number][] = [[14, 55], [84, 58], [15, 78], [14, 10], [87, 12], [86, 40], [50, 7]]; let e = 0;
   const spot: Record<string, [number, number, number]> = { watch: [14, 54, 13], belt: [80, 60, 22], bag: [15, 80, 21], glasses: [50, 5, 22], hat: [15, 9, 21], neck: [89, 58, 11], necklace: [87, 9, 13], bracelet: [13, 66, 12], ring: [88, 70, 8] };
   return items.map((i, z) => {
-    const s = slotOf(i), tall = ['coat', 'kurta', 'dress'].includes(i.kind); let [x, y, w] = s === 'outer' ? [69, tall ? 35 : 29, 45] : s === 'top' ? [jacket ? 30 : 48, tall ? 36 : 29, jacket ? 44 : 50] : s === 'full' ? [jacket ? 30 : 46, 42, 54] : s === 'bottom' ? [46, 69, 32] : s === 'shoes' ? [76, 84, 33] : (spot[groupOf(i.kind)] ?? [...side[e++ % side.length], 15]);
+    const s = slotOf(i), tall = ['coat', 'kurta', 'kurtaset', 'traditional', 'dress'].includes(i.kind); let [x, y, w] = s === 'outer' ? [69, tall ? 35 : 29, 45] : s === 'top' ? [jacket ? 30 : 48, tall ? 36 : 29, jacket ? 44 : 50] : s === 'full' ? [jacket ? 30 : i.kind === 'suit' ? 66 : 46, 42, i.kind === 'suit' ? 50 : 54] : s === 'bottom' ? [46, 69, 32] : s === 'shoes' ? [76, 84, 33] : (spot[groupOf(i.kind)] ?? [...side[e++ % side.length], 15]);
     // a photo keeps its own proportions: a tall piece gets narrower instead of spilling over its neighbours
     if (i.img) { const max = { outer: 58, top: 50, full: 78, bottom: 54, shoes: 24, extra: 20 }[s]; w = Math.min(w, max / ratioOf(i) * 1.12); }
     if (studio) { y = 27 + y * 0.52; x = 9 + x * 0.78; w *= 0.8; }
@@ -68,7 +72,7 @@ export function layout(items: Item[], studio = false): Placed[] {
 }
 export function Flat({ items, board }: { items: Item[]; board?: Placed[] }) {
   const l = useMemo(() => layout(items), [items]), b = board ? undefined : l;
-  return <div className="flat">{(b ?? l).map((p) => { const it = items.find((i) => i.id === p.id); return it && <div key={p.id} style={{ left: p.x + '%', top: p.y + '%', width: p.w + '%', aspectRatio: 1 / ratioOf(it), zIndex: p.z }}><ItemArt item={it} /></div>; })}</div>;
+  return <div className="flat">{(b ?? l).map((p) => { const it = items.find((i) => i.id === p.id); return it && <div key={p.id} data-piece={it.id} style={{ left: p.x + '%', top: p.y + '%', width: p.w + '%', aspectRatio: 1 / ratioOf(it), zIndex: p.z }}><ItemArt item={it} /></div>; })}</div>;
 }
 export const itemsOf = (o: Pick<Outfit, 'items'>, all: Item[]) => o.items.map((id) => all.find((i) => i.id === id)).filter((i): i is Item => !!i);
 export const Bar = ({ colors }: { colors: string[] }) => <div className="colorbar">{colors.map((c, i) => <i key={i} style={{ background: c }} />)}</div>;
@@ -99,7 +103,7 @@ export function Coach({ id, steps }: { id: string; steps: CoachStep[] }) {
     el.scrollIntoView({ block: 'nearest' }); const f = () => setBox(el.getBoundingClientRect()); f(); const t = setTimeout(f, 420); btn.current?.focus(); addEventListener('resize', f); return () => { clearTimeout(t); removeEventListener('resize', f); };
   // eslint-disable-next-line
   }, [i]);
-  const finish = () => { seen.current = true; setGone(true); set((s) => ({ coach: [...new Set([...s.coach, id])] })); award(5, 'Took a tour', 'coach-' + id); };
+  const finish = () => { document.querySelector('.page')?.scrollTo({ top: 0 }); seen.current = true; setGone(true); set((s) => ({ coach: [...new Set([...s.coach, id])] })); award(5, 'Took a tour', 'coach-' + id); };
   if (gone || !box) return null;
   const p = 7, tall = box.height > innerHeight * 0.4, below = box.bottom + 190 < innerHeight, top = tall ? Math.min(innerHeight - 260, box.bottom - 190) : below ? box.bottom + 18 : Math.max(12, box.top - 184), left = Math.max(16, Math.min(innerWidth - Math.min(310, innerWidth - 32) - 16, box.left + box.width / 2 - 155));
   return <><div className="coach-block" /><div className="coach-hole" style={{ left: box.left - p, top: box.top - p, width: box.width + p * 2, height: box.height + p * 2, borderRadius: 8 }} /><div className="coach" role="dialog" aria-label={steps[i].title} style={{ top, left }} onKeyDown={(e) => e.key === 'Escape' && finish()}><h3>{steps[i].title}</h3><p>{steps[i].body}</p><div className="row"><div className="dots" aria-label={`${i + 1} of ${steps.length}`}>{steps.map((_, j) => <i key={j} className={j === i ? 'on' : ''} />)}</div><button ref={btn} onClick={() => { tap(); if (i + 1 < steps.length) setI(i + 1); else finish(); }}>{i + 1 < steps.length ? 'Next' : 'Got it'}</button></div></div></>;

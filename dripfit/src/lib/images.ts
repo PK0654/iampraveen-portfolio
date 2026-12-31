@@ -10,6 +10,8 @@ export async function getImage(id: string): Promise<Blob | undefined> { if (mem.
 export async function clearImages() { mem.clear(); urls.clear(); try { await tx('readwrite', (s) => s.clear()); } catch { /* nothing stored */ } }
 export async function imageUrl(id: string) { if (urls.has(id)) return urls.get(id)!; const b = await getImage(id); if (!b) return ''; const u = URL.createObjectURL(b); urls.set(id, u); return u; }
 export function useImage(id?: string) { const [u, set] = useState(id ? (urls.get(id) ?? '') : ''); useEffect(() => { let on = true; if (!id) set(''); else imageUrl(id).then((x) => on && set(x)); return () => { on = false; }; }, [id]); return u; }
+/** Like useImage, but says when the photo is gone from this browser instead of leaving a hole. */
+export function usePhoto(id?: string): { url: string; gone: boolean } { const [s, set] = useState({ id, url: id ? (urls.get(id) ?? '') : '', gone: false }); useEffect(() => { let on = true; if (!id) set({ id, url: '', gone: false }); else imageUrl(id).then((url) => on && set({ id, url, gone: !url })); return () => { on = false; }; }, [id]); /* never show the last item's photo for a new item */ return s.id === id ? s : { url: id ? (urls.get(id) ?? '') : '', gone: false }; }
 export const toDataUrl = (b: Blob) => new Promise<string>((ok) => { const r = new FileReader(); r.onload = () => ok(r.result as string); r.readAsDataURL(b); });
 
 export const loadImg = (src: string) => new Promise<HTMLImageElement>((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => no(new Error('This file is not a photo the browser can open.')); i.src = src; });

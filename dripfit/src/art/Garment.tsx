@@ -1,10 +1,11 @@
 import { useId, type ReactNode } from 'react';
-import type { Kind, Pattern } from '../data/taxonomy';
+import { shapeOf, type Kind, type Pattern } from '../data/taxonomy';
 import { isDark, shade } from '../lib/color';
 
 export type Art = { kind: Kind; color: string; color2?: string; pattern?: Pattern; material?: string };
 /** Natural drawing size for each piece. Everything worn on the torso shares one coordinate system so the Twin can wear it. */
-export const boxOf = (k: Kind): [number, number] => {
+export const boxOf = (kind: Kind): [number, number] => {
+  const k = shapeOf(kind);
   if (['coat', 'kurta', 'dress'].includes(k)) return [200, 262];
   if (['bomber', 'blazer', 'denimjacket', 'overshirt', 'puffer', 'gilet', 'tee', 'polo', 'shirt', 'camp', 'knit', 'turtleneck', 'hoodie', 'tank'].includes(k)) return [200, 196];
   if (['jeans', 'chinos', 'trousers', 'cargos', 'joggers'].includes(k)) return [140, 212];
@@ -30,7 +31,8 @@ function Pat({ id, p, a, b }: { id: string; p: Pattern; a: string; b: string }) 
   }
 }
 /** One drawing function for the whole wardrobe: silhouette, pattern, soft light, folds, then details. */
-export function GarmentShape({ kind: k, color: c, color2, pattern = 'plain', worn, under }: Art & { worn?: boolean; under?: boolean }) {
+export function GarmentShape({ kind, color: c, color2, pattern = 'plain', worn, under }: Art & { worn?: boolean; under?: boolean }) {
+  const k = shapeOf(kind);
   const u = useId().replace(/[^a-zA-Z0-9]/g, ''), dark = isDark(c), ink = dark ? shade(c, 0.3) : shade(c, -0.42), deep = shade(c, dark ? -0.5 : -0.62), lite = shade(c, dark ? 0.2 : 0.55), two = color2 ?? (dark ? shade(c, 0.6) : shade(c, -0.55));
   const L = `url(#${u}l)`, V = `url(#${u}v)`, P = `url(#${u}p)`, st = { fill: 'none', stroke: ink, strokeWidth: 1.1, strokeLinecap: 'round' as const, strokeLinejoin: 'round' as const };
   const seam = { ...st, strokeWidth: 0.9, opacity: 0.75 }, stitch = { ...seam, strokeDasharray: '2.4 2' };

@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from 'react';
-import { CATEGORIES, KINDS, OLD_CATS, slotOfKind, type Audience, type Kind, type Pattern, type Slot, type WeatherId } from '../data/taxonomy';
+import { CATEGORIES, KINDS, LIFESTYLES, OLD_CATS, catOfKind, slotOfKind, type Audience, type Cut, type Kind, type Pattern, type Slot, type WeatherId } from '../data/taxonomy';
+import type { Region } from '../data/india';
 import { hexOf } from '../data/colors';
 import type { RackPiece } from '../data/rack';
 
@@ -7,17 +8,21 @@ export type Item = {
   id: string; name: string; cat: string; kind: Kind; color: string; color2?: string; pattern: Pattern; material: string;
   formality: number; warmth: number; brand?: string; price?: number;
   /** Cut-out shown in the app, the untouched original (for re-cropping), and height / width of the cut-out. */
-  img?: string; raw?: string; ratio?: number; fav?: boolean; wears: string[]; created: number; source: 'photo' | 'rack';
+  img?: string; raw?: string; ratio?: number; fav?: boolean;
+  /** How it fits, if the owner said. How a piece in Others is worn, if it can go in an outfit. */
+  cut?: Cut; as?: Slot;
+  /** Files made for this one garment, by an artist or a photo-to-3D service. They win over the shared models. */
+  model?: string; print?: string; wears: string[]; created: number; source: 'photo' | 'rack';
 };
 export type Placed = { id: string; x: number; y: number; w: number; z: number; lock?: boolean };
-export type Outfit = { id: string; name: string; items: string[]; board?: Placed[]; score: number; occasion?: string; created: number; fav?: boolean };
+export type Outfit = { id: string; name: string; items: string[]; board?: Placed[]; score: number; occasion?: string; created: number; fav?: boolean; /** made for a planned day and not saved to Fits */ auto?: boolean };
 export type Plan = { outfitId: string; occasion?: string; note?: string; worn?: boolean };
 export type Build = 'slim' | 'athletic' | 'regular' | 'broad' | 'big';
 export type Dna = { season: string; undertone: 'Warm' | 'Neutral' | 'Cool'; depth: 'Light' | 'Medium' | 'Deep'; contrast: 'Soft' | 'Medium' | 'High'; skin: string; hair: string; eyes: string; from: 'selfie' | 'picked' };
 export type Msg = { from: 'me' | 'them'; text: string; at: number; outfit?: string[]; tips?: string[] };
 export type State = {
   v: 1; onboarded: boolean; howto: boolean; coach: string[];
-  profile: { handle: string; audience: Audience; styles: string[]; occasions: string[]; climate: WeatherId; build: Build; photo?: string; selfie?: string; hairStyle: string; beard: boolean; body: 'male' | 'female'; facial: 'none' | 'stubble' | 'beard'; /** hand-picked Twin colours; without them the Twin uses the DNA reading */ tone?: { skin?: string; hair?: string; eyes?: string }; currency: string; city: string; measure: Record<string, string> };
+  profile: { handle: string; audience: Audience; lifestyle: string; lifestyleToo: string[]; lifestyleNote: string; region: Region; styles: string[]; occasions: string[]; climate: WeatherId; build: Build; photo?: string; selfie?: string; hairStyle: string; beard: boolean; body: 'male' | 'female'; facial: 'none' | 'stubble' | 'beard'; /** hand-picked Twin colours; without them the Twin uses the DNA reading */ tone?: { skin?: string; hair?: string; eyes?: string }; currency: string; city: string; measure: Record<string, string> };
   dna: Dna | null; twin: boolean;
   items: Item[]; outfits: Outfit[]; plans: Record<string, Plan>;
   board: Placed[]; canvas: string; points: number; days: string[]; awarded: string[];
@@ -29,7 +34,7 @@ export type State = {
 const KEY = 'dripfit.v1';
 export const fresh = (): State => ({
   v: 1, onboarded: false, howto: false, coach: [],
-  profile: { handle: '', audience: 'men', styles: [], occasions: ['everyday'], climate: 'warm', build: 'regular', hairStyle: 'short', beard: false, body: 'male', facial: 'none', currency: '₹', city: '', measure: {} },
+  profile: { handle: '', audience: 'men', lifestyle: '', lifestyleToo: [], lifestyleNote: '', region: '', styles: [], occasions: ['everyday'], climate: 'warm', build: 'regular', hairStyle: 'short', beard: false, body: 'male', facial: 'none', currency: '₹', city: '', measure: {} },
   dna: null, twin: false, items: [], outfits: [], plans: {}, board: [], canvas: '#eef0f2', points: 0, days: [], awarded: [],
   order: CATEGORIES.map((c) => c.id), custom: [],
   settings: { haptics: true, sounds: false, hint: true, samples: true, news: false, publicProfile: false },
@@ -47,14 +52,16 @@ export function revive(raw: unknown): State {
   const f = fresh(), r = (raw ?? {}) as Partial<State>;
   if (r.v !== 1) return f;
   const m = merge(f, r), p = (r.profile ?? {}) as Partial<State['profile']>, mine = new Set((Array.isArray(m.custom) ? m.custom : []).map((c) => c.id)), known = new Set(CATEGORIES.map((c) => c.id));
-  // wardrobes saved before the twelve categories: refile by what the piece is, keep folders the owner made
-  const file = (i: Item) => (mine.has(i.cat) || known.has(i.cat) && !(i.cat === 'tops' && ['shirt', 'camp', 'tee', 'hoodie'].includes(i.kind)) ? i : { ...i, cat: i.kind === 'other' ? OLD_CATS[i.cat] ?? 'others' : catForKind(i.kind) });
+  // the kind decides the folder; pieces the owner put in a folder of their own stay there, and unknown pieces keep their category if it still exists
+  const file = (i: Item) => (mine.has(i.cat) || known.has(i.cat) && (i.kind === 'other' || catOfKind(i.kind).id === i.cat) ? i : { ...i, cat: i.kind === 'other' ? OLD_CATS[i.cat] ?? 'others' : catOfKind(i.kind).id });
   m.items = m.items.filter((i) => i && typeof i.id === 'string' && i.kind in KINDS).map((i) => ({ ...i, wears: Array.isArray(i.wears) ? i.wears : [] })).map(file);
-  m.order = m.order.some((o) => o in OLD_CATS) ? [...f.order, ...m.order.filter((o) => mine.has(o))] : m.order.filter((o) => known.has(o) || mine.has(o));
+  m.order = m.order.some((o) => ['tshirts', 'trousers', 'jeans', 'shoes', 'other', 'watches'].includes(o)) ? [...f.order, ...m.order.filter((o) => mine.has(o))] : m.order.filter((o) => known.has(o) || mine.has(o));
   if (!p.body && p.audience === 'women') f.profile.body = 'female'; if (!p.facial && p.beard) f.profile.facial = 'beard';
-  return { ...m, profile: merge(f.profile, r.profile), settings: merge(f.settings, r.settings), scene: merge(f.scene, r.scene), order: [...new Set([...m.order, ...f.order])] };
+  if (!LIFESTYLES.some((l) => l.id === p.lifestyle)) { delete p.lifestyle; }
+  return { ...m, profile: merge(f.profile, p), settings: merge(f.settings, r.settings), scene: merge(f.scene, r.scene), order: [...new Set([...m.order, ...f.order])] };
 }
-function load(): State { try { return revive(JSON.parse(localStorage.getItem(KEY) ?? 'null')); } catch { return fresh(); } }
+/** Runs while this file is still loading, so it may only use what is defined above it. If saved data can't be read, a copy is kept before anything new is written. */
+function load(): State { let raw: string | null = null; try { raw = localStorage.getItem(KEY); return revive(JSON.parse(raw ?? 'null')); } catch (e) { if (raw) { console.error('Saved wardrobe could not be read. A copy was kept.', e); try { localStorage.setItem(KEY + '.unreadable', raw); } catch { /* storage is full */ } } return fresh(); } }
 let state = load();
 export let storageOk = true;
 const subs = new Set<() => void>();
@@ -100,8 +107,8 @@ export function streak(days: string[], now = new Date()) {
 }
 /* ---- wardrobe ---- */
 export const catOf = (id: string) => CATEGORIES.find((c) => c.id === id);
-export const catForKind = (k: Kind) => CATEGORIES.find((c) => c.kinds.includes(k))?.id ?? 'others';
-export const slotOf = (i: Pick<Item, 'cat' | 'kind'>): Slot => slotOfKind(i.kind) ?? catOf(i.cat)?.slot ?? 'extra';
+export const catForKind = (k: Kind) => catOfKind(k).id;
+export const slotOf = (i: Pick<Item, 'cat' | 'kind' | 'as'>): Slot => slotOfKind(i.kind) ?? i.as ?? (i.cat === 'others' ? 'extra' : catOf(i.cat)?.slot) ?? 'extra';
 export function fromRack(p: RackPiece): Item {
   const [, f, w] = KINDS[p.kind];
   return { id: uid(), name: p.name, cat: catForKind(p.kind), kind: p.kind, color: hexOf(p.color), color2: p.color2 && hexOf(p.color2), pattern: p.pattern ?? 'plain', material: p.material, formality: f, warmth: w, wears: [], created: Date.now(), source: 'rack' };
@@ -120,11 +127,17 @@ export function removeItem(id: string) {
 }
 export function saveOutfit(o: Omit<Outfit, 'id' | 'created'>): Outfit {
   const key = [...o.items].sort().join(), old = state.outfits.find((x) => [...x.items].sort().join() === key);
+  if (old?.auto) { const n = { ...old, ...o, auto: undefined }; set((s) => ({ outfits: s.outfits.map((x) => (x.id === old.id ? n : x)) })); toast('Saved to Fits', { points: award(10, 'Saved a fit') + award(15, 'First fit', 'first-fit') }); return n; }
   if (old) { if (o.board) set((s) => ({ outfits: s.outfits.map((x) => (x.id === old.id ? { ...x, board: o.board } : x)) })); toast('Already in Fits'); return old; }
   const n = { ...o, id: uid(), created: Date.now() }; set((s) => ({ outfits: [n, ...s.outfits] }));
   toast('Saved to Fits', { points: award(10, 'Saved a fit') + award(15, 'First fit', 'first-fit') }); return n;
 }
-export function plan(day: string, p: Plan) { set((s) => ({ plans: { ...s.plans, [day]: p } })); award(5, 'Planned a day', 'plan-' + day); }
+/** Planned looks that no day uses any more are dropped, unless they were saved to Fits. */
+export const tidyFits = (s: State): Outfit[] => { const used = new Set(Object.values(s.plans).map((p) => p.outfitId)); return s.outfits.filter((o) => !o.auto || used.has(o.id)); };
+export const savedFits = (s: State) => s.outfits.filter((o) => !o.auto);
+/** An outfit for one day. It reuses an identical look if there is one, and stays out of Fits until it is saved. */
+export function lookFor(o: Omit<Outfit, 'id' | 'created' | 'auto'>): Outfit { const key = [...o.items].sort().join(), old = state.outfits.find((x) => [...x.items].sort().join() === key); if (old) return old; const n: Outfit = { ...o, id: uid(), created: Date.now(), auto: true }; set((s) => ({ outfits: [n, ...s.outfits] })); return n; }
+export function plan(day: string, p: Plan) { set((s) => { const plans = { ...s.plans, [day]: p }; return { plans, outfits: tidyFits({ ...s, plans }) }; }); award(5, 'Planned a day', 'plan-' + day); }
 export function markWorn(ids: string[], day = dayKey()) {
   set((s) => ({ items: s.items.map((i) => (ids.includes(i.id) && !i.wears.includes(day) ? { ...i, wears: [...i.wears, day] } : i)) }));
   toast('Logged as worn', { points: award(5, 'Wore an outfit', 'worn-' + day) });

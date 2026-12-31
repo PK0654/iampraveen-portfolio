@@ -4,12 +4,12 @@ export type RackPiece = { name: string; kind: Kind; color: string; pattern?: Pat
 const r = (name: string, kind: Kind, color: string, material: string, pattern?: Pattern, color2?: string): RackPiece => ({ name, kind, color, material, pattern, color2 });
 export const RACK: RackPiece[] = [
   r('White crew tee', 'tee', 'White', 'Cotton'), r('Black crew tee', 'tee', 'Black', 'Cotton'), r('Breton tee', 'tee', 'Ivory', 'Cotton', 'stripe', 'Navy'),
-  r('Oxford shirt', 'shirt', 'Powder Blue', 'Cotton'), r('White shirt', 'shirt', 'White', 'Cotton'), r('Rose shirt', 'shirt', 'Rose', 'Cotton'), r('Navy gingham shirt', 'shirt', 'White', 'Cotton', 'gingham', 'Navy'),
-  r('Leaf camp shirt', 'camp', 'Forest', 'Linen', 'print', 'Apricot'), r('Oat linen camp shirt', 'camp', 'Oat', 'Linen'),
+  r('Oxford shirt', 'oxford', 'Powder Blue', 'Cotton'), r('White shirt', 'formalshirt', 'White', 'Cotton'), r('Rose shirt', 'shirt', 'Rose', 'Cotton'), r('Navy gingham shirt', 'shirt', 'White', 'Cotton', 'gingham', 'Navy'),
+  r('Leaf camp shirt', 'camp', 'Forest', 'Linen', 'print', 'Apricot'), r('Oat linen shirt', 'linenshirt', 'Oat', 'Linen'),
   r('Forest polo', 'polo', 'Forest', 'Cotton'), r('Striped knit polo', 'polo', 'Navy', 'Knit', 'stripe', 'Ivory'),
   r('Camel crew knit', 'knit', 'Camel', 'Wool'), r('Maroon roll neck', 'turtleneck', 'Maroon', 'Wool'), r('Grey hoodie', 'hoodie', 'Light Grey', 'Cotton'),
   r('Indigo jeans', 'jeans', 'Navy', 'Denim'), r('Light wash jeans', 'jeans', 'Light Denim', 'Denim'), r('Black jeans', 'jeans', 'Black', 'Denim'),
-  r('Sand chinos', 'chinos', 'Sand', 'Cotton'), r('Olive chinos', 'chinos', 'Olive', 'Cotton'), r('Charcoal trousers', 'trousers', 'Charcoal', 'Wool'), r('Ivory pleated trousers', 'trousers', 'Ivory', 'Linen'),
+  r('Sand chinos', 'chinos', 'Sand', 'Cotton'), r('Olive chinos', 'chinos', 'Olive', 'Cotton'), r('Charcoal trousers', 'formalpants', 'Charcoal', 'Wool'), r('Ivory pleated trousers', 'trousers', 'Ivory', 'Linen'),
   r('Khaki cargos', 'cargos', 'Khaki', 'Cotton'), r('Navy shorts', 'shorts', 'Navy', 'Cotton'), r('Grey joggers', 'joggers', 'Grey', 'Cotton'),
   r('White sneakers', 'sneakers', 'White', 'Leather'), r('Black high-tops', 'hightops', 'Black', 'Canvas'), r('Coffee suede loafers', 'loafers', 'Coffee', 'Suede'), r('Black derbies', 'derbies', 'Black', 'Leather'), r('Tan chelsea boots', 'boots', 'Tan', 'Suede'), r('Brown sandals', 'sandals', 'Coffee', 'Leather'),
   r('Navy blazer', 'blazer', 'Navy', 'Wool'), r('Checked blazer', 'blazer', 'Petrol', 'Wool', 'check', 'Midnight'), r('Denim jacket', 'denimjacket', 'Denim', 'Denim'), r('Coffee bomber', 'bomber', 'Coffee', 'Suede'), r('Olive overshirt', 'overshirt', 'Olive', 'Cotton'), r('Camel overcoat', 'coat', 'Camel', 'Wool'), r('Black puffer', 'puffer', 'Black', 'Polyester'), r('Mustard gilet', 'gilet', 'Mustard', 'Wool'),

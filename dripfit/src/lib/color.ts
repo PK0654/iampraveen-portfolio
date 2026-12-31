@@ -4,18 +4,22 @@ export const toRgb = (h: string): RGB => { const n = parseInt(h.slice(1), 16); r
 export const toHex = (c: number[]) => '#' + c.slice(0, 3).map((v) => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, '0')).join('');
 /** t > 0 mixes toward white, t < 0 toward black */
 export const shade = (h: string, t: number) => toHex(toRgb(h).map((v) => (t > 0 ? v + (255 - v) * t : v * (1 + t))));
-export function lab(h: string | RGB): RGB {
-  const [r, g, b] = (typeof h === 'string' ? toRgb(h) : h).map((v) => { v /= 255; return v > 0.04045 ? ((v + 0.055) / 1.055) ** 2.4 : v / 12.92; });
+/** Every outfit score asks about the same few colours, so answers are kept. */
+const memo = <T,>(f: (h: string) => T) => { const m = new Map<string, T>(); return (h: string) => { let v = m.get(h); if (v === undefined) { if (m.size > 4000) m.clear(); m.set(h, (v = f(h))); } return v; }; };
+const labOf = memo((h) => toLab(toRgb(h)));
+export const lab = (h: string | RGB): RGB => (typeof h === 'string' ? labOf(h) : toLab(h));
+function toLab(c: RGB): RGB {
+  const [r, g, b] = c.map((v) => { v /= 255; return v > 0.04045 ? ((v + 0.055) / 1.055) ** 2.4 : v / 12.92; });
   const f = (t: number) => (t > 0.008856 ? Math.cbrt(t) : 7.787 * t + 16 / 116);
   const x = f((0.4124 * r + 0.3576 * g + 0.1805 * b) / 0.95047), y = f(0.2126 * r + 0.7152 * g + 0.0722 * b), z = f((0.0193 * r + 0.1192 * g + 0.9505 * b) / 1.08883);
   return [116 * y - 16, 500 * (x - y), 200 * (y - z)];
 }
 export function lch(h: string) { const [L, a, b] = lab(h); return { L, C: Math.hypot(a, b), H: ((Math.atan2(b, a) * 180) / Math.PI + 360) % 360 }; }
 export const dist = (a: string, b: string) => { const p = lab(a), q = lab(b); return Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]); };
-export const nameOf = (h: string) => COLORS.reduce((best, c) => { const d = dist(h, c.hex); return d < best.d ? { d, n: c.name } : best; }, { d: 1e9, n: '' }).n;
+export const nameOf = memo((h) => COLORS.reduce((best, c) => { const d = dist(h, c.hex); return d < best.d ? { d, n: c.name } : best; }, { d: 1e9, n: '' }).n);
 export const isDark = (h: string) => lab(h)[0] < 58;
 const EASY = new Set(['Navy', 'Midnight', 'Denim', 'Light Denim', 'Camel', 'Sand', 'Tan', 'Coffee', 'Espresso', 'Khaki', 'Stone', 'Oat', 'Ivory']);
-export const isNeutral = (h: string) => lch(h).C < 13 || EASY.has(nameOf(h));
+export const isNeutral = memo((h) => lch(h).C < 13 || EASY.has(nameOf(h)));
 
 /** 0 to 1. How well a set of colours sits together: hue relationship, light/dark contrast, and not too many loud notes. */
 export function harmony(hexes: string[]): number {

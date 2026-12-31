@@ -8,7 +8,9 @@ import { layout, ratioOf } from '../ui/kit';
 
 const POP = '"Archivo Variable", sans-serif', UI = '"Archivo Variable", sans-serif';
 async function svgImg(el: React.ReactElement, w: number, h: number) { const { renderToStaticMarkup } = await import('react-dom/server'), m = renderToStaticMarkup(el).replace('<svg ', `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" `); return loadImg('data:image/svg+xml;charset=utf-8,' + encodeURIComponent(m)); }
-async function itemImg(i: Item) { if (i.img) { const b = await getImage(i.img); if (b) return loadImg(await toDataUrl(b)); } return svgImg(<Garment {...i} />, 600, 600 * ratioOf(i)); }
+/** A photographed piece is only ever drawn from its own photo. If that is gone, the card says so. */
+const Gone = ({ w, h }: { w: number; h: number }) => <svg viewBox={`0 0 ${w} ${h}`}><rect width={w} height={h} rx="16" fill="#e6e9ed" /><text x={w / 2} y={h / 2} fontSize="52" fontFamily="sans-serif" textAnchor="middle" fill="#565d67">Photo missing</text></svg>;
+async function itemImg(i: Item) { const h = Math.round(600 * ratioOf(i)); if (i.img) { const b = await getImage(i.img); return b ? loadImg(await toDataUrl(b)) : svgImg(<Gone w={600} h={h} />, 600, h); } return svgImg(<Garment {...i} />, 600, 600 * ratioOf(i)); }
 async function drawBoard(g: CanvasRenderingContext2D, items: Item[], board: Placed[], x: number, y: number, w: number, h: number, tall: number) {
   // Lay out in the board's own proportions, then scale what's on it to fill the card.
   const ps = [...board].sort((a, b) => a.z - b.z).flatMap((p) => { const it = items.find((i) => i.id === p.id); return it ? [{ it, cx: p.x, cy: p.y * tall, bw: p.w, bh: p.w * ratioOf(it) }] : []; }); if (!ps.length) return;
@@ -24,7 +26,7 @@ function strip(g: CanvasRenderingContext2D, cs: string[], x: number, y: number, 
 
 export async function fitCard(o: { items: Item[]; board?: Placed[]; tall?: number; name: string; score: number; handle: string; twin?: Pick<State, 'profile' | 'dna'> }): Promise<Blob> {
   await document.fonts.ready; const [c, g] = make(1080, 1440), bg = g.createLinearGradient(0, 0, 1080, 1440); bg.addColorStop(0, '#f1f2f4'); bg.addColorStop(1, '#f1f2f4'); g.fillStyle = bg; g.fillRect(0, 0, 1080, 1440); rr(g, 50, 50, 980, 1140, 14, '#ffffff'); ruler(g, 0, 0, 1080, 26);
-  if (o.twin) { const t = await loadImg(await (await import('../twin/engine')).snapshot(lookOf(o.twin, o.items), 940, 1100)); g.drawImage(t, 70, 70, 940, 1100); } else await drawBoard(g, o.items, o.board ?? layout(o.items), 110, 100, 860, 1040, o.board ? (o.tall ?? 1.3) : 1.3);
+  if (o.twin) { const t = await loadImg(await (await import('../twin/engine')).snapshot(lookOf(o.twin, o.items), 940, 1100)); g.drawImage(t, 70, 70, 940, 1100); g.fillStyle = '#565d67'; g.font = `600 28px ${UI}`; g.textAlign = 'center'; g.fillText('Approximate 3D preview, not a photo', 540, 1164); g.textAlign = 'left'; } else await drawBoard(g, o.items, o.board ?? layout(o.items), 110, 100, 860, 1040, o.board ? (o.tall ?? 1.3) : 1.3);
   strip(g, [...new Set(o.items.map((i) => i.color))].slice(0, 6), 50, 1218, 980, 40, 6);
   g.fillStyle = '#14161a'; g.font = `760 50px ${UI}`; g.fillText(o.name, 50, 1336, 700); g.fillStyle = '#565d67'; g.font = `560 30px ${UI}`; g.fillText(`@${o.handle || 'me'}  ·  Drip Score ${o.score}`, 50, 1388);
   g.textAlign = 'right'; g.font = `900 46px ${POP}`; g.fillStyle = '#14161a'; g.fillText('DRIPFIT', 1030, 1386); return toBlob(c);
