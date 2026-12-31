@@ -1,0 +1,129 @@
+import { useSyncExternalStore } from 'react';
+import { CATEGORIES, KINDS, type Audience, type Kind, type Pattern, type Slot, type WeatherId } from '../data/taxonomy';
+import { hexOf } from '../data/colors';
+import type { RackPiece } from '../data/rack';
+
+export type Item = {
+  id: string; name: string; cat: string; kind: Kind; color: string; color2?: string; pattern: Pattern; material: string;
+  formality: number; warmth: number; brand?: string; price?: number; img?: string; fav?: boolean; wears: string[]; created: number; source: 'photo' | 'rack';
+};
+export type Placed = { id: string; x: number; y: number; w: number; z: number; lock?: boolean };
+export type Outfit = { id: string; name: string; items: string[]; board?: Placed[]; score: number; occasion?: string; created: number; fav?: boolean };
+export type Plan = { outfitId: string; occasion?: string; note?: string; worn?: boolean };
+export type Build = 'slim' | 'athletic' | 'regular' | 'broad' | 'big';
+export type Dna = { season: string; undertone: 'Warm' | 'Neutral' | 'Cool'; depth: 'Light' | 'Medium' | 'Deep'; contrast: 'Soft' | 'Medium' | 'High'; skin: string; hair: string; eyes: string; from: 'selfie' | 'picked' };
+export type Msg = { from: 'me' | 'them'; text: string; at: number; outfit?: string[]; tips?: string[] };
+export type State = {
+  v: 1; onboarded: boolean; howto: boolean; coach: string[];
+  profile: { handle: string; audience: Audience; styles: string[]; occasions: string[]; climate: WeatherId; build: Build; photo?: string; selfie?: string; hairStyle: string; beard: boolean; currency: string; city: string; measure: Record<string, string> };
+  dna: Dna | null; twin: boolean;
+  items: Item[]; outfits: Outfit[]; plans: Record<string, Plan>;
+  board: Placed[]; canvas: string; points: number; days: string[]; awarded: string[];
+  order: string[]; custom: { id: string; label: string }[];
+  settings: { haptics: boolean; sounds: boolean; hint: boolean; samples: boolean; news: boolean; publicProfile: boolean };
+  scene: { agreed: boolean; following: string[]; blocked: string[]; reports: { id: string; at: number }[]; liked: string[]; messages: Record<string, Msg[]>; listings: { itemId: string; price: number }[]; bookings: { service: string; date: string }[] };
+  chat: Msg[]; planInterest: string | null; aiInterest: string[]; log: { at: number; what: string }[];
+};
+const KEY = 'dripfit.v1';
+export const fresh = (): State => ({
+  v: 1, onboarded: false, howto: false, coach: [],
+  profile: { handle: '', audience: 'men', styles: [], occasions: ['everyday'], climate: 'warm', build: 'regular', hairStyle: 'short', beard: false, currency: '₹', city: '', measure: {} },
+  dna: null, twin: false, items: [], outfits: [], plans: {}, board: [], canvas: '#f3f5fb', points: 0, days: [], awarded: [],
+  order: CATEGORIES.map((c) => c.id), custom: [],
+  settings: { haptics: true, sounds: false, hint: true, samples: true, news: false, publicProfile: false },
+  scene: { agreed: false, following: [], blocked: [], reports: [], liked: [], messages: {}, listings: [], bookings: [] },
+  chat: [], planInterest: null, aiInterest: [], log: [],
+});
+/** Keep a saved value only when it has the same shape as the default, so an old or edited backup can't break a screen. */
+const kind = (v: unknown) => (Array.isArray(v) ? 'list' : v === null ? 'null' : typeof v);
+const merge = <T extends object>(base: T, saved: unknown): T => {
+  const out = { ...base } as Record<string, unknown>; if (kind(saved) !== 'object') return base;
+  for (const [k, v] of Object.entries(saved as object)) if (!(k in base) || kind(out[k]) === 'null' || kind(out[k]) === kind(v)) out[k] = v;
+  return out as T;
+};
+export function revive(raw: unknown): State {
+  const f = fresh(), r = (raw ?? {}) as Partial<State>;
+  if (r.v !== 1) return f;
+  const m = merge(f, r); return { ...m, profile: merge(f.profile, r.profile), settings: merge(f.settings, r.settings), scene: merge(f.scene, r.scene), order: [...new Set([...m.order, ...f.order])] };
+}
+function load(): State { try { return revive(JSON.parse(localStorage.getItem(KEY) ?? 'null')); } catch { return fresh(); } }
+let state = load();
+export let storageOk = true;
+const subs = new Set<() => void>();
+export const get = () => state;
+export function set(patch: Partial<State> | ((s: State) => Partial<State>)) {
+  state = { ...state, ...(typeof patch === 'function' ? patch(state) : patch) };
+  try { localStorage.setItem(KEY, JSON.stringify(state)); storageOk = true; } catch { storageOk = false; }
+  subs.forEach((f) => f());
+}
+export const useStore = () => useSyncExternalStore((f) => { subs.add(f); return () => subs.delete(f); }, get);
+export const setProfile = (p: Partial<State['profile']>) => set((s) => ({ profile: { ...s.profile, ...p } }));
+export const setSetting = (p: Partial<State['settings']>) => set((s) => ({ settings: { ...s.settings, ...p } }));
+export const setScene = (p: Partial<State['scene']>) => set((s) => ({ scene: { ...s.scene, ...p } }));
+
+export const uid = () => Math.random().toString(36).slice(2, 9) + Date.now().toString(36).slice(-3);
+export const dayKey = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+export const fromKey = (k: string) => { const [y, m, d] = k.split('-').map(Number); return new Date(y, m - 1, d); };
+export const addDays = (d: Date, n: number) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
+
+/* ---- toasts ---- */
+export type Toast = { id: string; text: string; points?: number; undo?: () => void };
+let toasts: Toast[] = []; const tsubs = new Set<() => void>();
+export const useToasts = () => useSyncExternalStore((f) => { tsubs.add(f); return () => tsubs.delete(f); }, () => toasts);
+export const dropToast = (id: string) => { toasts = toasts.filter((t) => t.id !== id); tsubs.forEach((f) => f()); };
+export function toast(text: string, o: { points?: number; undo?: () => void } = {}) {
+  const id = uid(); toasts = [...toasts.filter((t) => t.undo).slice(-1), { id, text, ...o }]; tsubs.forEach((f) => f());
+  setTimeout(() => dropToast(id), o.undo ? 6000 : 3000);
+}
+/** Record an action: adds points, counts today toward the streak, writes the diagnostics log. `once` makes a reward one-time. */
+export function award(points: number, what: string, once?: string) {
+  const s = state; if (once && s.awarded.includes(once)) points = 0;
+  const today = dayKey();
+  set({ points: s.points + points, awarded: once && !s.awarded.includes(once) ? [...s.awarded, once] : s.awarded, days: s.days.includes(today) ? s.days : [...s.days, today], log: [...s.log.slice(-79), { at: Date.now(), what }] });
+  return points;
+}
+export const LEVELS = ['Getting Dressed', 'Warming Up', 'Fitted', 'Sharp', 'Dialled In', 'Tastemaker', 'Main Character', 'Drip Lord'];
+export const levelOf = (p: number) => ({ n: Math.floor(p / 100), name: LEVELS[Math.min(LEVELS.length - 1, Math.floor(p / 100))], into: p % 100 });
+export function streak(days: string[], now = new Date()) {
+  const has = new Set(days); let cur = 0, d = has.has(dayKey(now)) ? now : addDays(now, -1);
+  while (has.has(dayKey(d))) { cur++; d = addDays(d, -1); }
+  let best = 0; for (const k of has) { if (has.has(dayKey(addDays(fromKey(k), -1)))) continue; let n = 0, x = fromKey(k); while (has.has(dayKey(x))) { n++; x = addDays(x, 1); } best = Math.max(best, n); }
+  return { cur, best, today: has.has(dayKey(now)) };
+}
+/* ---- wardrobe ---- */
+export const catOf = (id: string) => CATEGORIES.find((c) => c.id === id);
+export const catForKind = (k: Kind) => CATEGORIES.find((c) => c.kinds.includes(k))?.id ?? 'other';
+export const slotOf = (i: Pick<Item, 'cat' | 'kind'>): Slot => CATEGORIES.find((c) => c.kinds.includes(i.kind))?.slot ?? catOf(i.cat)?.slot ?? 'extra';
+export function fromRack(p: RackPiece): Item {
+  const [, f, w] = KINDS[p.kind];
+  return { id: uid(), name: p.name, cat: catForKind(p.kind), kind: p.kind, color: hexOf(p.color), color2: p.color2 && hexOf(p.color2), pattern: p.pattern ?? 'plain', material: p.material, formality: f, warmth: w, wears: [], created: Date.now(), source: 'rack' };
+}
+export function addItems(items: Item[]) {
+  const first = !state.items.length;
+  set((s) => ({ items: [...items, ...s.items] }));
+  const p = award(items.length * 5, `Added ${items.length} piece${items.length > 1 ? 's' : ''}`) + (first ? award(20, 'First piece', 'first-item') : 0);
+  toast(items.length === 1 ? `${items[0].name} is in your wardrobe` : `${items.length} pieces are in your wardrobe`, { points: p });
+}
+export const patchItem = (id: string, p: Partial<Item>) => set((s) => ({ items: s.items.map((i) => (i.id === id ? { ...i, ...p } : i)) }));
+export function removeItem(id: string) {
+  const before = state;
+  set((s) => ({ items: s.items.filter((i) => i.id !== id), board: s.board.filter((b) => b.id !== id), scene: { ...s.scene, listings: s.scene.listings.filter((l) => l.itemId !== id) } }));
+  toast('Piece removed', { undo: () => set({ items: before.items, board: before.board, scene: before.scene }) });
+}
+export function saveOutfit(o: Omit<Outfit, 'id' | 'created'>): Outfit {
+  const key = [...o.items].sort().join(), old = state.outfits.find((x) => [...x.items].sort().join() === key);
+  if (old) { if (o.board) set((s) => ({ outfits: s.outfits.map((x) => (x.id === old.id ? { ...x, board: o.board } : x)) })); toast('Already in Fits'); return old; }
+  const n = { ...o, id: uid(), created: Date.now() }; set((s) => ({ outfits: [n, ...s.outfits] }));
+  toast('Saved to Fits', { points: award(10, 'Saved a fit') + award(15, 'First fit', 'first-fit') }); return n;
+}
+export function plan(day: string, p: Plan) { set((s) => ({ plans: { ...s.plans, [day]: p } })); award(5, 'Planned a day', 'plan-' + day); }
+export function markWorn(ids: string[], day = dayKey()) {
+  set((s) => ({ items: s.items.map((i) => (ids.includes(i.id) && !i.wears.includes(day) ? { ...i, wears: [...i.wears, day] } : i)) }));
+  toast('Logged as worn', { points: award(5, 'Wore an outfit', 'worn-' + day) });
+}
+export const visibleCats = (s: State) => {
+  const custom = s.custom.map((c) => ({ id: c.id, label: c.label, one: 'piece', icon: 'other' as Kind, slot: 'extra' as Slot, kinds: ['other' as Kind] }));
+  const all = [...CATEGORIES, ...custom];
+  return [...s.order, ...custom.map((c) => c.id).filter((i) => !s.order.includes(i))].map((id) => all.find((c) => c.id === id)).filter((c) => !!c)
+    .filter((c) => !('for' in c) || !c.for || s.profile.audience !== 'men' || s.items.some((i) => i.cat === c.id));
+};

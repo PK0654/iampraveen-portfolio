@@ -1,0 +1,1 @@
+{ "name": "DRIPFIT – AI Wardrobe & Personal Stylist", "short_name": "DRIPFIT", "start_url": "./", "display": "standalone", "background_color": "#f4f7ff", "theme_color": "#eaf1ff", "icons": [{ "src": "./icon.svg", "sizes": "any", "type": "image/svg+xml" }] }
