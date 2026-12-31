@@ -1,11 +1,13 @@
 import { useSyncExternalStore } from 'react';
-import { CATEGORIES, KINDS, type Audience, type Kind, type Pattern, type Slot, type WeatherId } from '../data/taxonomy';
+import { CATEGORIES, KINDS, OLD_CATS, slotOfKind, type Audience, type Kind, type Pattern, type Slot, type WeatherId } from '../data/taxonomy';
 import { hexOf } from '../data/colors';
 import type { RackPiece } from '../data/rack';
 
 export type Item = {
   id: string; name: string; cat: string; kind: Kind; color: string; color2?: string; pattern: Pattern; material: string;
-  formality: number; warmth: number; brand?: string; price?: number; img?: string; fav?: boolean; wears: string[]; created: number; source: 'photo' | 'rack';
+  formality: number; warmth: number; brand?: string; price?: number;
+  /** Cut-out shown in the app, the untouched original (for re-cropping), and height / width of the cut-out. */
+  img?: string; raw?: string; ratio?: number; fav?: boolean; wears: string[]; created: number; source: 'photo' | 'rack';
 };
 export type Placed = { id: string; x: number; y: number; w: number; z: number; lock?: boolean };
 export type Outfit = { id: string; name: string; items: string[]; board?: Placed[]; score: number; occasion?: string; created: number; fav?: boolean };
@@ -15,7 +17,7 @@ export type Dna = { season: string; undertone: 'Warm' | 'Neutral' | 'Cool'; dept
 export type Msg = { from: 'me' | 'them'; text: string; at: number; outfit?: string[]; tips?: string[] };
 export type State = {
   v: 1; onboarded: boolean; howto: boolean; coach: string[];
-  profile: { handle: string; audience: Audience; styles: string[]; occasions: string[]; climate: WeatherId; build: Build; photo?: string; selfie?: string; hairStyle: string; beard: boolean; currency: string; city: string; measure: Record<string, string> };
+  profile: { handle: string; audience: Audience; styles: string[]; occasions: string[]; climate: WeatherId; build: Build; photo?: string; selfie?: string; hairStyle: string; beard: boolean; body: 'male' | 'female'; facial: 'none' | 'stubble' | 'beard'; /** hand-picked Twin colours; without them the Twin uses the DNA reading */ tone?: { skin?: string; hair?: string; eyes?: string }; currency: string; city: string; measure: Record<string, string> };
   dna: Dna | null; twin: boolean;
   items: Item[]; outfits: Outfit[]; plans: Record<string, Plan>;
   board: Placed[]; canvas: string; points: number; days: string[]; awarded: string[];
@@ -27,8 +29,8 @@ export type State = {
 const KEY = 'dripfit.v1';
 export const fresh = (): State => ({
   v: 1, onboarded: false, howto: false, coach: [],
-  profile: { handle: '', audience: 'men', styles: [], occasions: ['everyday'], climate: 'warm', build: 'regular', hairStyle: 'short', beard: false, currency: '₹', city: '', measure: {} },
-  dna: null, twin: false, items: [], outfits: [], plans: {}, board: [], canvas: '#f3f5fb', points: 0, days: [], awarded: [],
+  profile: { handle: '', audience: 'men', styles: [], occasions: ['everyday'], climate: 'warm', build: 'regular', hairStyle: 'short', beard: false, body: 'male', facial: 'none', currency: '₹', city: '', measure: {} },
+  dna: null, twin: false, items: [], outfits: [], plans: {}, board: [], canvas: '#eef0f2', points: 0, days: [], awarded: [],
   order: CATEGORIES.map((c) => c.id), custom: [],
   settings: { haptics: true, sounds: false, hint: true, samples: true, news: false, publicProfile: false },
   scene: { agreed: false, following: [], blocked: [], reports: [], liked: [], messages: {}, listings: [], bookings: [] },
@@ -44,7 +46,13 @@ const merge = <T extends object>(base: T, saved: unknown): T => {
 export function revive(raw: unknown): State {
   const f = fresh(), r = (raw ?? {}) as Partial<State>;
   if (r.v !== 1) return f;
-  const m = merge(f, r); return { ...m, profile: merge(f.profile, r.profile), settings: merge(f.settings, r.settings), scene: merge(f.scene, r.scene), order: [...new Set([...m.order, ...f.order])] };
+  const m = merge(f, r), p = (r.profile ?? {}) as Partial<State['profile']>, mine = new Set((Array.isArray(m.custom) ? m.custom : []).map((c) => c.id)), known = new Set(CATEGORIES.map((c) => c.id));
+  // wardrobes saved before the twelve categories: refile by what the piece is, keep folders the owner made
+  const file = (i: Item) => (mine.has(i.cat) || known.has(i.cat) && !(i.cat === 'tops' && ['shirt', 'camp', 'tee', 'hoodie'].includes(i.kind)) ? i : { ...i, cat: i.kind === 'other' ? OLD_CATS[i.cat] ?? 'others' : catForKind(i.kind) });
+  m.items = m.items.filter((i) => i && typeof i.id === 'string' && i.kind in KINDS).map((i) => ({ ...i, wears: Array.isArray(i.wears) ? i.wears : [] })).map(file);
+  m.order = m.order.some((o) => o in OLD_CATS) ? [...f.order, ...m.order.filter((o) => mine.has(o))] : m.order.filter((o) => known.has(o) || mine.has(o));
+  if (!p.body && p.audience === 'women') f.profile.body = 'female'; if (!p.facial && p.beard) f.profile.facial = 'beard';
+  return { ...m, profile: merge(f.profile, r.profile), settings: merge(f.settings, r.settings), scene: merge(f.scene, r.scene), order: [...new Set([...m.order, ...f.order])] };
 }
 function load(): State { try { return revive(JSON.parse(localStorage.getItem(KEY) ?? 'null')); } catch { return fresh(); } }
 let state = load();
@@ -92,8 +100,8 @@ export function streak(days: string[], now = new Date()) {
 }
 /* ---- wardrobe ---- */
 export const catOf = (id: string) => CATEGORIES.find((c) => c.id === id);
-export const catForKind = (k: Kind) => CATEGORIES.find((c) => c.kinds.includes(k))?.id ?? 'other';
-export const slotOf = (i: Pick<Item, 'cat' | 'kind'>): Slot => CATEGORIES.find((c) => c.kinds.includes(i.kind))?.slot ?? catOf(i.cat)?.slot ?? 'extra';
+export const catForKind = (k: Kind) => CATEGORIES.find((c) => c.kinds.includes(k))?.id ?? 'others';
+export const slotOf = (i: Pick<Item, 'cat' | 'kind'>): Slot => slotOfKind(i.kind) ?? catOf(i.cat)?.slot ?? 'extra';
 export function fromRack(p: RackPiece): Item {
   const [, f, w] = KINDS[p.kind];
   return { id: uid(), name: p.name, cat: catForKind(p.kind), kind: p.kind, color: hexOf(p.color), color2: p.color2 && hexOf(p.color2), pattern: p.pattern ?? 'plain', material: p.material, formality: f, warmth: w, wears: [], created: Date.now(), source: 'rack' };
@@ -122,7 +130,7 @@ export function markWorn(ids: string[], day = dayKey()) {
   toast('Logged as worn', { points: award(5, 'Wore an outfit', 'worn-' + day) });
 }
 export const visibleCats = (s: State) => {
-  const custom = s.custom.map((c) => ({ id: c.id, label: c.label, one: 'piece', icon: 'other' as Kind, slot: 'extra' as Slot, kinds: ['other' as Kind] }));
+  const custom = s.custom.map((c) => ({ id: c.id, label: c.label, one: 'piece', icon: 'other' as Kind, slot: 'extra' as Slot, kinds: ['other' as Kind], mine: true }));
   const all = [...CATEGORIES, ...custom];
   return [...s.order, ...custom.map((c) => c.id).filter((i) => !s.order.includes(i))].map((id) => all.find((c) => c.id === id)).filter((c) => !!c)
     .filter((c) => !('for' in c) || !c.for || s.profile.audience !== 'men' || s.items.some((i) => i.cat === c.id));

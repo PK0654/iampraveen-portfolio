@@ -3,9 +3,10 @@ import { ChevronLeft, X } from 'lucide-react';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { award, dropToast, get, set, slotOf, useToasts, type Item, type Outfit, type Placed } from '../lib/store';
 import Garment, { boxOf } from '../art/Garment';
-import Twin from '../art/Twin';
+import { TwinShot } from '../twin/Twin3D';
 import { useImage } from '../lib/images';
 import { tap } from '../lib/feel';
+import { groupOf } from '../data/taxonomy';
 
 /* ---- routes: plain #names so links and the back button work ---- */
 const subs = (f: () => void) => { addEventListener('hashchange', f); return () => removeEventListener('hashchange', f); };
@@ -52,13 +53,15 @@ export const Switch = ({ on, set: s, label }: { on: boolean; set: (b: boolean) =
 
 /* ---- art ---- */
 export function ItemArt({ item }: { item: Item }) { const u = useImage(item.img); return item.img ? (u ? <img className="photo" src={u} alt="" draggable={false} /> : <span />) : <Garment {...item} />; }
-export const ratioOf = (i: Item) => { if (i.img) return ({ bottoms: 1.5, shoes: 0.6, watches: 1.4, glasses: 0.45, belts: 0.5 } as Record<string, number>)[i.cat] ?? 1.1; const [w, h] = boxOf(i.kind); return h / w; };
+export const ratioOf = (i: Item) => { if (i.img) return i.ratio ?? 1.2; const [w, h] = boxOf(i.kind); return h / w; };
 /** Lays pieces out like a stylist's flat lay. x, y are centres in % of the board; w is % of board width. */
 export function layout(items: Item[], studio = false): Placed[] {
   const has = (s: string) => items.some((i) => slotOf(i) === s), jacket = has('outer'), side: [number, number][] = [[14, 55], [84, 58], [15, 78], [14, 10], [87, 12], [86, 40], [50, 7]]; let e = 0;
-  const spot: Record<string, [number, number, number]> = { watches: [14, 54, 13], belts: [80, 60, 22], bags: [15, 80, 21], glasses: [50, 5, 22], hats: [15, 9, 21], neckwear: [89, 58, 11], necklaces: [87, 9, 13], bracelets: [13, 66, 12], rings: [88, 70, 8] };
+  const spot: Record<string, [number, number, number]> = { watch: [14, 54, 13], belt: [80, 60, 22], bag: [15, 80, 21], glasses: [50, 5, 22], hat: [15, 9, 21], neck: [89, 58, 11], necklace: [87, 9, 13], bracelet: [13, 66, 12], ring: [88, 70, 8] };
   return items.map((i, z) => {
-    const s = slotOf(i), tall = ['coat', 'kurta', 'dress'].includes(i.kind); let [x, y, w] = s === 'outer' ? [69, tall ? 35 : 29, 45] : s === 'top' ? [jacket ? 30 : 48, tall ? 36 : 29, jacket ? 44 : 50] : s === 'full' ? [jacket ? 30 : 46, 42, 54] : s === 'bottom' ? [46, 69, 32] : s === 'shoes' ? [76, 84, 33] : (spot[i.cat] ?? [...side[e++ % side.length], 15]);
+    const s = slotOf(i), tall = ['coat', 'kurta', 'dress'].includes(i.kind); let [x, y, w] = s === 'outer' ? [69, tall ? 35 : 29, 45] : s === 'top' ? [jacket ? 30 : 48, tall ? 36 : 29, jacket ? 44 : 50] : s === 'full' ? [jacket ? 30 : 46, 42, 54] : s === 'bottom' ? [46, 69, 32] : s === 'shoes' ? [76, 84, 33] : (spot[groupOf(i.kind)] ?? [...side[e++ % side.length], 15]);
+    // a photo keeps its own proportions: a tall piece gets narrower instead of spilling over its neighbours
+    if (i.img) { const max = { outer: 58, top: 50, full: 78, bottom: 54, shoes: 24, extra: 20 }[s]; w = Math.min(w, max / ratioOf(i) * 1.12); }
     if (studio) { y = 27 + y * 0.52; x = 9 + x * 0.78; w *= 0.8; }
     return { id: i.id, x, y, w, z: s === 'bottom' ? 1 : s === 'extra' ? 20 + z : 5 + z };
   });
@@ -69,22 +72,22 @@ export function Flat({ items, board }: { items: Item[]; board?: Placed[] }) {
 }
 export const itemsOf = (o: Pick<Outfit, 'items'>, all: Item[]) => o.items.map((id) => all.find((i) => i.id === id)).filter((i): i is Item => !!i);
 export const Bar = ({ colors }: { colors: string[] }) => <div className="colorbar">{colors.map((c, i) => <i key={i} style={{ background: c }} />)}</div>;
-export function Avatar({ size, s = get() }: { size: number; s?: ReturnType<typeof get> }) { const u = useImage(s.profile.selfie); return <span className="avatar" style={{ width: size, height: size }}>{u ? <img src={u} alt="" /> : <Twin s={s} />}</span>; }
+export function Avatar({ size, s = get() }: { size: number; s?: ReturnType<typeof get> }) { const u = useImage(s.profile.selfie); return <span className="avatar" style={{ width: size, height: size }}>{u ? <img src={u} alt="" /> : <TwinShot w={size} h={size} zoom={4.4} who={s} alt="Your Twin" />}</span>; }
 
-/* ---- pixel mosaic: DRIPFIT's moving tile texture ---- */
+/* ---- twill: a slowly shifting weave, used behind the DNA screens ---- */
 export function Mosaic({ colors, cell = 11, gap = 1.5, base }: { colors: string[]; cell?: number; gap?: number; base?: string }) {
   const r = useRef<HTMLCanvasElement>(null), key = colors.join();
   useEffect(() => {
     const c = r.current!, g = c.getContext('2d')!, still = matchMedia('(prefers-reduced-motion: reduce)').matches; let id = 0, last = 0, w = 0, h = 0;
     const size = () => { const b = c.getBoundingClientRect(); w = c.width = b.width; h = c.height = b.height; draw(0); };
-    const draw = (t: number) => { g.clearRect(0, 0, w, h); if (base) { g.fillStyle = base; g.fillRect(0, 0, w, h); } for (let x = 0; x < w; x += cell) for (let y = 0; y < h; y += cell) { const v = Math.sin(x * 0.021 + t * 0.0006) + Math.sin(y * 0.043 - t * 0.0008) + Math.sin((x + y) * 0.017 + t * 0.0004) + ((x * 7919 + y * 104729) % 97) / 97; g.fillStyle = colors[Math.abs(Math.floor(v * 1.7 + 40)) % colors.length]; g.fillRect(x, y, cell - gap, cell - gap); } };
+    const draw = (t: number) => { g.clearRect(0, 0, w, h); if (base) { g.fillStyle = base; g.fillRect(0, 0, w, h); } g.lineWidth = Math.max(1, cell * 0.42 - gap * 0.4); for (let x = 0; x < w; x += cell) for (let y = 0; y < h; y += cell) { const v = Math.sin(x * 0.021 + t * 0.0006) + Math.sin(y * 0.043 - t * 0.0008) + Math.sin((x + y) * 0.017 + t * 0.0004) + ((x * 7919 + y * 104729) % 97) / 97; g.strokeStyle = colors[Math.abs(Math.floor(v * 1.7 + 40)) % colors.length]; g.beginPath(); g.moveTo(x, y + cell); g.lineTo(x + cell, y); g.stroke(); } };
     const loop = (t: number) => { if (t - last > 90) { draw(t); last = t; } id = requestAnimationFrame(loop); };
     const ro = new ResizeObserver(size); ro.observe(c); if (!still) id = requestAnimationFrame(loop); return () => { cancelAnimationFrame(id); ro.disconnect(); };
   // eslint-disable-next-line
   }, [key, cell, gap, base]);
   return <canvas ref={r} aria-hidden="true" />;
 }
-export const Confetti = () => <div className="confetti" aria-hidden="true">{Array.from({ length: 46 }, (_, i) => { const a = i * 2.4, d = 120 + (i * 37) % 260; return <i key={i} style={{ background: ['#2447f9', '#d4f53c', '#f0705c', '#46e0e6', '#fff'][i % 5], '--x': Math.cos(a) * d + 'px', '--y': Math.sin(a) * d + 130 + 'px', '--r': i * 97 + 'deg' } as React.CSSProperties} />; })}</div>;
+export const Confetti = () => <div className="confetti" aria-hidden="true">{Array.from({ length: 46 }, (_, i) => { const a = i * 2.4, d = 120 + (i * 37) % 260; return <i key={i} style={{ background: ['#ffc81f', '#14161a', '#ffc81f', '#4a6079', '#fff'][i % 5], '--x': Math.cos(a) * d + 'px', '--y': Math.sin(a) * d + 130 + 'px', '--r': i * 97 + 'deg' } as React.CSSProperties} />; })}</div>;
 
 /* ---- coach marks ---- */
 export type CoachStep = { at: string; title: string; body: string };
@@ -98,7 +101,7 @@ export function Coach({ id, steps }: { id: string; steps: CoachStep[] }) {
   }, [i]);
   const finish = () => { seen.current = true; setGone(true); set((s) => ({ coach: [...new Set([...s.coach, id])] })); award(5, 'Took a tour', 'coach-' + id); };
   if (gone || !box) return null;
-  const p = 7, below = box.bottom + 190 < innerHeight, top = below ? box.bottom + 18 : Math.max(12, box.top - 184), left = Math.max(16, Math.min(innerWidth - Math.min(310, innerWidth - 32) - 16, box.left + box.width / 2 - 155));
-  return <><div className="coach-block" /><div className="coach-hole" style={{ left: box.left - p, top: box.top - p, width: box.width + p * 2, height: box.height + p * 2, borderRadius: box.width < 90 ? 99 : 24 }} /><div className="coach" role="dialog" aria-label={steps[i].title} style={{ top, left }} onKeyDown={(e) => e.key === 'Escape' && finish()}><h3>{steps[i].title}</h3><p>{steps[i].body}</p><div className="row"><div className="dots" aria-label={`${i + 1} of ${steps.length}`}>{steps.map((_, j) => <i key={j} className={j === i ? 'on' : ''} />)}</div><button ref={btn} onClick={() => { tap(); if (i + 1 < steps.length) setI(i + 1); else finish(); }}>{i + 1 < steps.length ? 'Next' : 'Got it'}</button></div></div></>;
+  const p = 7, tall = box.height > innerHeight * 0.4, below = box.bottom + 190 < innerHeight, top = tall ? Math.min(innerHeight - 260, box.bottom - 190) : below ? box.bottom + 18 : Math.max(12, box.top - 184), left = Math.max(16, Math.min(innerWidth - Math.min(310, innerWidth - 32) - 16, box.left + box.width / 2 - 155));
+  return <><div className="coach-block" /><div className="coach-hole" style={{ left: box.left - p, top: box.top - p, width: box.width + p * 2, height: box.height + p * 2, borderRadius: 8 }} /><div className="coach" role="dialog" aria-label={steps[i].title} style={{ top, left }} onKeyDown={(e) => e.key === 'Escape' && finish()}><h3>{steps[i].title}</h3><p>{steps[i].body}</p><div className="row"><div className="dots" aria-label={`${i + 1} of ${steps.length}`}>{steps.map((_, j) => <i key={j} className={j === i ? 'on' : ''} />)}</div><button ref={btn} onClick={() => { tap(); if (i + 1 < steps.length) setI(i + 1); else finish(); }}>{i + 1 < steps.length ? 'Next' : 'Got it'}</button></div></div></>;
 }
 export const icon = (bg: string, el: ReactNode) => <span className="ic" style={{ background: bg }}>{el}</span>;

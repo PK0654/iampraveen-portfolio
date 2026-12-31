@@ -1,6 +1,4 @@
-import '@fontsource-variable/onest';
-import '@fontsource-variable/rubik';
-import '@fontsource-variable/rubik/wght-italic.css';
+import '@fontsource-variable/archivo/standard.css';
 import { createRoot } from 'react-dom/client';
 import App from './App';
 import './styles.css';

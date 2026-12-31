@@ -3,3 +3,4 @@ dist
 dist-single
 .vercel
 *.local
+__pycache__

@@ -1,4 +1,4 @@
-import { OCCASIONS, WEATHER, type WeatherId } from '../data/taxonomy';
+import { OCCASIONS, WEATHER, groupOf, type WeatherId } from '../data/taxonomy';
 import { SEASONS, hexOf } from '../data/colors';
 import { RACK, type RackPiece } from '../data/rack';
 import { dist, harmony, isNeutral, nameOf } from './color';
@@ -50,8 +50,8 @@ export function build(all: Item[], c: Ctx, o: { n?: number; lock?: Item[]; seed?
     const useFull = full.length && (locked('full') || !(tops.length && bots.length) || rand() < 0.35);
     const set = useFull ? [pick(full), pick(shoes)] : [pick(tops), pick(bots), pick(shoes)];
     if (locked('outer') || (outs.length && !c.noOuter && rand() < clamp((w.warmth - 4) / 5))) set.push(pick(outs));
-    const cats = new Set<string>(); lock.filter((i) => slotOf(i) === 'extra').forEach((i) => { set.push(i); cats.add(i.cat); });
-    for (const e of [...ext].sort(() => rand() - 0.5)) if (!cats.has(e.cat) && cats.size < 3 && !(e.kind === 'tie' && !set.some((i) => i.kind === 'shirt')) && rand() < 0.6) { set.push(e); cats.add(e.cat); }
+    const cats = new Set<string>(); lock.filter((i) => slotOf(i) === 'extra').forEach((i) => { set.push(i); cats.add(groupOf(i.kind)); });
+    for (const e of [...ext].sort(() => rand() - 0.5)) if (!cats.has(groupOf(e.kind)) && cats.size < 3 && !(e.kind === 'tie' && !set.some((i) => i.kind === 'shirt')) && rand() < 0.6) { set.push(e); cats.add(groupOf(e.kind)); }
     const key = set.map((i) => i.id).sort().join(); if (pool.has(key) || o.avoid?.includes(key)) continue;
     const sc = score(set, c); let rank = sc.total + rand() * 7;
     if (c.want?.length) rank += c.want.filter((x) => set.some((i) => i.kind === x || nameOf(i.color) === x)).length * 30;

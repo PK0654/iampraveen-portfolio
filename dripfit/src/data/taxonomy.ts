@@ -11,24 +11,35 @@ export type Kind =
 
 export type Category = { id: string; label: string; one: string; icon: Kind; slot: Slot; kinds: Kind[]; for?: Audience };
 
-/** Order here is the default folder order. `for` hides a folder from the other audience until it holds a piece. */
+/**
+ * The twelve wardrobe categories. Order here is the default folder order. A category is where a piece is filed;
+ * how it is worn (its slot) is decided by its kind, so a hoodie can live in Outerwear and still go under a coat.
+ * `slot` is only the fallback for pieces of kind "other". `for` hides a folder from the other audience until it holds a piece.
+ */
 export const CATEGORIES: Category[] = [
-  { id: 'jackets', label: 'Jackets', one: 'jacket', icon: 'bomber', slot: 'outer', kinds: ['bomber', 'blazer', 'denimjacket', 'overshirt', 'coat', 'puffer', 'gilet'] },
-  { id: 'bottoms', label: 'Bottoms', one: 'pair of bottoms', icon: 'jeans', slot: 'bottom', kinds: ['jeans', 'chinos', 'trousers', 'cargos', 'shorts', 'joggers', 'skirt'] },
-  { id: 'tops', label: 'Tops', one: 'top', icon: 'shirt', slot: 'top', kinds: ['tee', 'polo', 'shirt', 'camp', 'knit', 'turtleneck', 'hoodie', 'tank'] },
-  { id: 'shoes', label: 'Shoes', one: 'pair of shoes', icon: 'sneakers', slot: 'shoes', kinds: ['sneakers', 'hightops', 'loafers', 'derbies', 'boots', 'sandals'] },
-  { id: 'kurtas', label: 'Kurtas', one: 'kurta', icon: 'kurta', slot: 'top', kinds: ['kurta'] },
-  { id: 'dresses', label: 'Dresses', one: 'dress', icon: 'dress', slot: 'full', kinds: ['dress'], for: 'women' },
-  { id: 'watches', label: 'Watches', one: 'watch', icon: 'watch', slot: 'extra', kinds: ['watch'] },
-  { id: 'bags', label: 'Bags', one: 'bag', icon: 'backpack', slot: 'extra', kinds: ['backpack', 'tote', 'crossbody'] },
-  { id: 'belts', label: 'Belts', one: 'belt', icon: 'belt', slot: 'extra', kinds: ['belt'] },
-  { id: 'glasses', label: 'Glasses', one: 'pair of glasses', icon: 'glasses', slot: 'extra', kinds: ['glasses'] },
-  { id: 'hats', label: 'Hats', one: 'hat', icon: 'cap', slot: 'extra', kinds: ['cap', 'beanie', 'bucket'] },
-  { id: 'neckwear', label: 'Neckwear', one: 'tie or scarf', icon: 'tie', slot: 'extra', kinds: ['tie', 'scarf'] },
-  { id: 'necklaces', label: 'Necklaces', one: 'necklace', icon: 'necklace', slot: 'extra', kinds: ['necklace'] },
-  { id: 'bracelets', label: 'Bracelets', one: 'bracelet', icon: 'bracelet', slot: 'extra', kinds: ['bracelet'] },
-  { id: 'rings', label: 'Rings', one: 'ring', icon: 'ring', slot: 'extra', kinds: ['ring'] },
+  { id: 'tops', label: 'Tops', one: 'top', icon: 'polo', slot: 'top', kinds: ['polo', 'knit', 'turtleneck', 'tank'] },
+  { id: 'shirts', label: 'Shirts', one: 'shirt', icon: 'shirt', slot: 'top', kinds: ['shirt', 'camp'] },
+  { id: 'tshirts', label: 'T-shirts', one: 'T-shirt', icon: 'tee', slot: 'top', kinds: ['tee'] },
+  { id: 'trousers', label: 'Trousers', one: 'pair of trousers', icon: 'chinos', slot: 'bottom', kinds: ['chinos', 'trousers', 'cargos', 'joggers'] },
+  { id: 'jeans', label: 'Jeans', one: 'pair of jeans', icon: 'jeans', slot: 'bottom', kinds: ['jeans'] },
+  { id: 'shorts', label: 'Shorts', one: 'pair of shorts', icon: 'shorts', slot: 'bottom', kinds: ['shorts'] },
+  { id: 'footwear', label: 'Footwear', one: 'pair of shoes', icon: 'sneakers', slot: 'shoes', kinds: ['sneakers', 'hightops', 'loafers', 'derbies', 'boots', 'sandals'] },
+  { id: 'outerwear', label: 'Outerwear', one: 'layer', icon: 'bomber', slot: 'outer', kinds: ['hoodie', 'bomber', 'blazer', 'denimjacket', 'overshirt', 'coat', 'puffer', 'gilet'] },
+  { id: 'ethnic', label: 'Ethnic wear', one: 'ethnic piece', icon: 'kurta', slot: 'top', kinds: ['kurta'] },
+  { id: 'dresses', label: 'Dresses', one: 'dress or skirt', icon: 'dress', slot: 'full', kinds: ['dress', 'skirt'], for: 'women' },
+  { id: 'accessories', label: 'Accessories', one: 'accessory', icon: 'watch', slot: 'extra', kinds: ['watch', 'belt', 'glasses', 'cap', 'beanie', 'bucket', 'backpack', 'tote', 'crossbody', 'tie', 'scarf', 'necklace', 'bracelet', 'ring'] },
+  { id: 'others', label: 'Others', one: 'piece', icon: 'other', slot: 'extra', kinds: ['other'] },
 ];
+const WORN: [Slot, Kind[]][] = [
+  ['outer', ['bomber', 'blazer', 'denimjacket', 'overshirt', 'coat', 'puffer', 'gilet']], ['top', ['tee', 'polo', 'shirt', 'camp', 'knit', 'turtleneck', 'hoodie', 'tank', 'kurta']],
+  ['bottom', ['jeans', 'chinos', 'trousers', 'cargos', 'shorts', 'joggers', 'skirt']], ['shoes', ['sneakers', 'hightops', 'loafers', 'derbies', 'boots', 'sandals']], ['full', ['dress']],
+];
+/** How a kind is worn. */
+export const slotOfKind = (k: Kind): Slot | undefined => (k === 'other' ? undefined : WORN.find(([, l]) => l.includes(k))?.[0] ?? 'extra');
+/** Accessories that share a place on the body, so an outfit never gets two hats. */
+export const groupOf = (k: Kind) => ({ cap: 'hat', beanie: 'hat', bucket: 'hat', backpack: 'bag', tote: 'bag', crossbody: 'bag', tie: 'neck', scarf: 'neck' } as Partial<Record<Kind, string>>)[k] ?? k;
+/** Folder ids used before the twelve categories, for wardrobes saved by earlier versions. */
+export const OLD_CATS: Record<string, string> = { jackets: 'outerwear', bottoms: 'trousers', shoes: 'footwear', kurtas: 'ethnic', watches: 'accessories', bags: 'accessories', belts: 'accessories', glasses: 'accessories', hats: 'accessories', neckwear: 'accessories', necklaces: 'accessories', bracelets: 'accessories', rings: 'accessories', other: 'others' };
 
 /** label, formality 1 (gym) to 5 (black tie), warmth 0 to 5 */
 export const KINDS: Record<Kind, [string, number, number]> = {
@@ -36,7 +47,7 @@ export const KINDS: Record<Kind, [string, number, number]> = {
   coat: ['Overcoat', 4, 5], puffer: ['Puffer', 1.5, 5], gilet: ['Gilet', 2.5, 2],
   tee: ['T-shirt', 1.5, 1], polo: ['Polo', 2.5, 1], shirt: ['Shirt', 3.5, 1.5], camp: ['Camp collar shirt', 2, 1], knit: ['Crew knit', 3, 3],
   turtleneck: ['Roll neck', 3.5, 4], hoodie: ['Hoodie', 1, 3], tank: ['Tank', 1, 0],
-  jeans: ['Jeans', 2, 2.5], chinos: ['Chinos', 3, 2], trousers: ['Pleated trousers', 4, 2], cargos: ['Cargos', 1.5, 2], shorts: ['Shorts', 1.5, 0.5], joggers: ['Joggers', 1, 2], skirt: ['Skirt', 3, 1],
+  jeans: ['Jeans', 2, 2.5], chinos: ['Chinos', 3, 2], trousers: ['Tailored trousers', 4, 2], cargos: ['Cargos', 1.5, 2], shorts: ['Shorts', 1.5, 0.5], joggers: ['Joggers', 1, 2], skirt: ['Skirt', 3, 1],
   sneakers: ['Sneakers', 2, 2], hightops: ['High-tops', 1.5, 2], loafers: ['Loafers', 3.5, 2], derbies: ['Derbies', 4.2, 2], boots: ['Chelsea boots', 3.2, 3], sandals: ['Sandals', 1.2, 0],
   kurta: ['Kurta', 3.5, 1], dress: ['Dress', 3.5, 1],
   watch: ['Watch', 3, 0], backpack: ['Backpack', 2, 0], tote: ['Tote', 2.5, 0], crossbody: ['Crossbody', 2, 0], glasses: ['Glasses', 2.5, 0], belt: ['Belt', 3, 0],
