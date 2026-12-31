@@ -1,4 +1,4 @@
-import { WEATHER, cutOfKind, coversOf, groupOf, shapeOf, type Kind } from '../data/taxonomy';
+import { WEATHER, cutOfKind, coversOf, shapeOf, type Kind } from '../data/taxonomy';
 import { slotOf as slotFor, type Item } from './store';
 
 /** What goes with what. These are plain rules, written down once: the outfit builder skips what they forbid and the Drip Score explains them. */
