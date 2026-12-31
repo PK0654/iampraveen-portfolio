@@ -1,3 +1,4 @@
+import { FACES, cleanShape, type Shape } from '../twin/shape';
 import { useSyncExternalStore } from 'react';
 import { CATEGORIES, KINDS, LIFESTYLES, OLD_CATS, catOfKind, slotOfKind, type Audience, type Cut, type Kind, type Pattern, type Slot, type WeatherId } from '../data/taxonomy';
 import type { Region } from '../data/india';
@@ -22,7 +23,7 @@ export type Dna = { season: string; undertone: 'Warm' | 'Neutral' | 'Cool'; dept
 export type Msg = { from: 'me' | 'them'; text: string; at: number; outfit?: string[]; tips?: string[] };
 export type State = {
   v: 1; onboarded: boolean; howto: boolean; coach: string[];
-  profile: { handle: string; audience: Audience; lifestyle: string; lifestyleToo: string[]; lifestyleNote: string; region: Region; styles: string[]; occasions: string[]; climate: WeatherId; build: Build; photo?: string; selfie?: string; hairStyle: string; beard: boolean; body: 'male' | 'female'; facial: 'none' | 'stubble' | 'beard'; /** hand-picked Twin colours; without them the Twin uses the DNA reading */ tone?: { skin?: string; hair?: string; eyes?: string }; currency: string; city: string; measure: Record<string, string> };
+  profile: { handle: string; audience: Audience; lifestyle: string; lifestyleToo: string[]; lifestyleNote: string; region: Region; styles: string[]; occasions: string[]; climate: WeatherId; build: Build; photo?: string; selfie?: string; hairStyle: string; beard: boolean; body: 'male' | 'female'; facial: 'none' | 'stubble' | 'trim' | 'beard' | 'moustache'; /** face structure, a to e */ face: string; /** height in cm and proportions */ shape: Shape; /** hand-picked Twin colours; without them the Twin uses the DNA reading */ tone?: { skin?: string; hair?: string; eyes?: string }; currency: string; city: string; measure: Record<string, string> };
   dna: Dna | null; twin: boolean;
   items: Item[]; outfits: Outfit[]; plans: Record<string, Plan>;
   board: Placed[]; canvas: string; points: number; days: string[]; awarded: string[];
@@ -34,7 +35,7 @@ export type State = {
 const KEY = 'dripfit.v1';
 export const fresh = (): State => ({
   v: 1, onboarded: false, howto: false, coach: [],
-  profile: { handle: '', audience: 'men', lifestyle: '', lifestyleToo: [], lifestyleNote: '', region: '', styles: [], occasions: ['everyday'], climate: 'warm', build: 'regular', hairStyle: 'short', beard: false, body: 'male', facial: 'none', currency: '₹', city: '', measure: {} },
+  profile: { handle: '', audience: 'men', lifestyle: '', lifestyleToo: [], lifestyleNote: '', region: '', styles: [], occasions: ['everyday'], climate: 'warm', build: 'regular', hairStyle: 'short', beard: false, body: 'male', facial: 'none', face: 'a', shape: {}, currency: '₹', city: '', measure: {} },
   dna: null, twin: false, items: [], outfits: [], plans: {}, board: [], canvas: '#eef0f2', points: 0, days: [], awarded: [],
   order: CATEGORIES.map((c) => c.id), custom: [],
   settings: { haptics: true, sounds: false, hint: true, samples: true, news: false, publicProfile: false },
@@ -58,7 +59,8 @@ export function revive(raw: unknown): State {
   m.order = m.order.some((o) => ['tshirts', 'trousers', 'jeans', 'shoes', 'other', 'watches'].includes(o)) ? [...f.order, ...m.order.filter((o) => mine.has(o))] : m.order.filter((o) => known.has(o) || mine.has(o));
   if (!p.body && p.audience === 'women') f.profile.body = 'female'; if (!p.facial && p.beard) f.profile.facial = 'beard';
   if (!LIFESTYLES.some((l) => l.id === p.lifestyle)) { delete p.lifestyle; }
-  return { ...m, profile: merge(f.profile, p), settings: merge(f.settings, r.settings), scene: merge(f.scene, r.scene), order: [...new Set([...m.order, ...f.order])] };
+  const profile = merge(f.profile, p); profile.shape = cleanShape(profile.shape); if (!FACES.some(([id]) => id === profile.face)) profile.face = 'a';
+  return { ...m, profile, settings: merge(f.settings, r.settings), scene: merge(f.scene, r.scene), order: [...new Set([...m.order, ...f.order])] };
 }
 /** Runs while this file is still loading, so it may only use what is defined above it. If saved data can't be read, a copy is kept before anything new is written. */
 function load(): State { let raw: string | null = null; try { raw = localStorage.getItem(KEY); return revive(JSON.parse(raw ?? 'null')); } catch (e) { if (raw) { console.error('Saved wardrobe could not be read. A copy was kept.', e); try { localStorage.setItem(KEY + '.unreadable', raw); } catch { /* storage is full */ } } return fresh(); } }

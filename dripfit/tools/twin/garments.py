@@ -1,7 +1,9 @@
 """Every garment the Twin can wear. `python garments.py male tee shirt ...` writes GLBs to public/twin/."""
+from scipy.sparse import coo_matrix
+from scipy.sparse.csgraph import connected_components
 import sys, os, json, struct, time
 from cloth import *
-from body import BUILDS, VT, F as BF, FT as BFT, GRP
+from body import person, BUILDS, VT, F as BF, FT as BFT, GRP
 OUT = os.environ.get('OUT', 'glb'); UP = np.array([0, 1., 0])
 
 def unit(a): return a / (np.linalg.norm(a, axis=-1, keepdims=True) + 1e-12)
@@ -13,7 +15,18 @@ def normals(v, f):
 def sim(v, f, B, *a, **k):
     import hashlib; h = hashlib.md5(v.tobytes() + f.tobytes() + repr((a[0], k.get('bend'), k.get('comp'), k.get('scale'), k.get('mu'), None if k.get('ties') is None else k['ties'].tolist())).encode() + (b'' if a[1] is None else a[1].tobytes()) + B.pose(1)[:NB].tobytes() + open(__file__.replace('garments', 'cloth'), 'rb').read()).hexdigest()[:12]; p = f'sim-{h}.npy'
     if not os.path.exists(p): np.save(p, drape(v, f, B, *a, **k))
-    return np.load(p)
+    return tidy(v, f, np.load(p))
+def tidy(v, f, x):
+    """Hems are sewn, so they run in clean curves: relax each raw edge along its own length, leaving pattern corners sharp, and take solver noise out of the cloth."""
+    x = smooth(x, f, 1, .4, fix=np.unique(np.concatenate(loops(f))) if loops(f) else None)
+    for l in loops(f):
+        a, b = unit(v[l] - v[np.roll(l, 1)]), unit(v[np.roll(l, -1)] - v[l]); k = np.where((a * b).sum(1) > .8, .5, 0)[:, None]; q = x[l]
+        for _ in range(14): q = q + k * ((np.roll(q, 1, 0) + np.roll(q, -1, 0)) / 2 - q)
+        d = q - x[l]; x[l] = q; e, _ = edges(f)
+        s_ = np.zeros_like(x); s_[l] = d; m = np.zeros(len(x)); m[l] = 1
+        for _ in range(2):  # carry the move into the cloth beside it
+            t = np.zeros_like(x); c = np.zeros(len(x)); np.add.at(t, e[:, 0], s_[e[:, 1]] * m[e[:, 1], None]); np.add.at(t, e[:, 1], s_[e[:, 0]] * m[e[:, 0], None]); np.add.at(c, e[:, 0], m[e[:, 1]]); np.add.at(c, e[:, 1], m[e[:, 0]]); new = (m == 0) & (c > 0); s_[new] = t[new] / c[new][:, None] * .6; x[new] += s_[new]; m[new] = 1
+    return x
 class Ctx:
     def __init__(s, g):
         s.g = g; s.B = Body(g); s.V = Volumes(s.B); V = s.V; s.x0 = V.v0; s.x1 = V.v1; s.t0 = cKDTree(s.x0); s.t1 = cKDTree(s.x1); s.n1 = normals(s.x1, BODY_F)
@@ -26,46 +39,51 @@ class Ctx:
         t = np.full(len(v), -1.); L = 0; tr = s.at(s.trunk, v)
         for i, q in enumerate('lr'):
             a, b, h = (s.V.j[k + q] for k in ('upperarm_', 'lowerarm_', 'hand_')); d1, d2 = unit(b - a), unit(h - b); L1 = np.linalg.norm(b - a); L = L1 + np.linalg.norm(h - b)
-            on = (s.at(s.arm[i], v) < tr - .004); u = np.where((v - b) @ unit(d1 + d2) < 0, (v - a) @ d1, L1 + (v - b) @ d2); on &= u > .03; t[on] = u[on] / L
+            ad = s.at(s.arm[i], v); on = (ad < tr - .004) & (ad < .062);  # a long hem beside the hand is not a sleeve
+            u = np.where((v - b) @ unit(d1 + d2) < 0, (v - a) @ d1, L1 + (v - b) @ d2); on &= u > .03; t[on] = u[on] / L
         return t
     def hips(s, k=.013):
         """Leave room for a waistband and trousers under an untucked hem."""
         y = s.x1[:, 1]; t = np.zeros(NB); t[(y > s.hip - .16) & (y < s.waist + .06)] = k; return t
 
-def top(c, sleeve=.33, hem=.02, ease=.02, aease=.02, neck=(.035, .03), tilt=.45, hang=1., taper=.07, open_=None, slit=0, body=None, thick=.004, bend=.08, edge=.0095, scale=1.0, skirt=False, waist=0, high=0., comp=.12, button=None, mu=.35):
+def whole(v, f):
+    """Keep the garment, drop scraps the pattern cut left behind."""
+    e = f[:, [0, 1, 1, 2]].reshape(-1, 2); lab = connected_components(coo_matrix((np.ones(len(e)), e.T), shape=(len(v),) * 2), directed=False)[1]; n = np.bincount(lab); keep = n[lab] > .1 * n.max(); f = f[keep[f[:, 0]]]; u, inv = np.unique(f, return_inverse=True); return v[u], inv.reshape(-1, 3)
+def top(c, sleeve=.33, hem=.02, ease=.02, aease=.02, neck=(.035, .03), tilt=.45, hang=1., taper=.07, open_=None, slit=0, body=None, thick=.004, bend=.08, edge=.0078, scale=1.0, skirt=False, waist=0, high=0., comp=.12, button=None, mu=.35, tail=0):
     V = c.V; y0 = c.hip + hem; src = V.trunk | V.legs[0] | V.legs[1]
     F = V.sdf(V.hull(src, hang=hang, ymin=y0 - .06, ymax=V.neckc[1] + .05, taper=taper)) - ease
+    waist = max(waist, .016 if c.g == 'female' and (slit != 0 or thick < .008) else 0)
     if waist: yy = V.g[..., 1]; F = F + waist * np.exp(-((yy - c.waist - .06) / .1) ** 2)
-    sl = sleeve > 0
+    sl = sleeve > 0; Ft = F.copy()
     if sl:
         for a, q in zip(c.arm, 'lr'):  # closer at the shoulder, full ease from mid upper arm
-            s0, e0 = V.j['upperarm_' + q], V.j['lowerarm_' + q]; u = (V.g - s0) @ unit(e0 - s0); F = smin(F, a - np.interp(u, [-.02, .16], [min(aease, .006), aease]), .014)
+            s0, e0 = V.j['upperarm_' + q], V.j['lowerarm_' + q]; h0 = V.j['hand_' + q]; u = (V.g - s0) @ unit(e0 - s0); u2 = (V.g - e0) @ unit(h0 - e0); a = np.maximum(a, u - sleeve * (np.linalg.norm(e0 - s0) + np.linalg.norm(h0 - e0)) - .04) if sleeve < .6 else a; F = smin(F, a - np.interp(u, [-.02, .16], [min(aease, .006), aease]) * np.interp(u2, [.06, .24], [1, .5]), .014)
     F = smin(F, c.neck - .006, .02); v, f = surface(F)
     n = unit(np.array([0, 1, tilt])); p0 = V.neckc + [0, neck[0] + high, neck[1]]
-    phi = np.maximum((v - p0) @ n, y0 - v[:, 1]); t = c.armt(v)
-    if sl: phi = np.where(t > 0, np.maximum(phi, (t - sleeve) * .5), phi)
+    phi = np.maximum((v - p0) @ n, y0 + tail * np.clip((np.abs(v[:, 0]) - .05) / .11, 0, 1) ** 1.5 - v[:, 1]); t = c.armt(v)
+    if sl: phi = np.where((t > 0) & ((sleeve > .6) | (np.abs(c.at(Ft, v)) > .003)), np.maximum(phi, (t - sleeve) * .5), phi)
     else:  # armhole
         for q in 'lr':
             a = V.j['upperarm_' + q]; sd = np.sign(a[0]); phi = np.maximum(phi, np.where(v[:, 1] > a[1] - .13, (v[:, 0] * sd - abs(a[0]) + (.022 if not open_ else .008) + np.maximum(0, a[1] - .02 - v[:, 1]) * -.32), -1))
     if open_: fr = v[:, 2] > V.neckc[2] - .02; phi = np.where(fr, np.maximum(phi, open_(v[:, 1]) - np.abs(v[:, 0])), phi)
     if slit: phi = np.maximum(phi, np.where((v[:, 1] < y0 + slit) & (t < 0) & (abs(v[:, 0]) > .06), .003 - abs(v[:, 2] - V.neckc[2] - .01), -1))
-    v, f = clip(v, f, phi); v, f = remesh(v, f, edge); rest = v.copy(); bt = c.hips()
+    v, f = clip(v, f, phi); v, f = whole(v, f); v, f = remesh(v, f, edge); rest = v.copy(); bt = c.hips()
     if body is not None: bt = np.maximum(bt, body)
     ties = None
     if button is not None:  # fasten the front at these heights
         fr = np.flatnonzero(v[:, 2] > V.neckc[2] + .02); ties = np.array([[fr[np.argmin(np.hypot(v[fr, 0] - q * (float(open_(np.array([y]))[0]) + o), v[fr, 1] - y))] for q in (1, -1)] for y in button for o in (0, .012)])
     x = sim(v, f, c.B, thick, bt, bend=bend, comp=comp, scale=scale, mu=mu, ties=ties); return dict(v=x, f=f, r=rest)
 
-def bottom(c, hem=.05, ease=.012, leg=(.016, .03), rise=0., thick=.004, bend=.1, edge=.0105, taper=.085, hang=1., comp=.12):
+def bottom(c, hem=.07, ease=.012, leg=(.016, .03), rise=0., thick=.004, bend=.1, edge=.0086, taper=.085, hang=1., comp=.12):
     V = c.V; w = c.waist - .035 + rise; yy = V.g[..., 1]; tr = V.hull(V.trunk | V.legs[0] | V.legs[1], hang=0, ymin=c.hip + .012, ymax=w + .1); F = V.sdf(tr) - np.interp(yy, [w - .12, w - .01], [ease, .004])
     for l, q in zip(V.legs, 'lr'):
         a, b = V.j['thigh_' + q], V.j['foot_' + q]; m = V.g[..., 0] * (1 if q == 'l' else -1) > .004; F = smin(F, V.sdf(V.hull(l & m, hang=hang, ymin=hem - .05, ymax=c.hip + .04, taper=taper, lean=tuple((b - a)[[0, 2]] / (a - b)[1]))) - np.interp(yy, [.05, c.hip], [leg[1], leg[0]]), .012)
     v, f = surface(F); v, f = clip(v, f, np.maximum(v[:, 1] - w - .012 * (V.neckc[2] - v[:, 2]) / .1, hem - v[:, 1])); v, f = remesh(v, f, edge)
-    foot = np.where(c.x1[:, 1] < .11, .011, 0.); x = sim(v, f, c.B, thick, foot, pin=v[:, 1] > w - .035, bend=bend, comp=comp); return dict(v=x, f=f, r=v, waist=w)
+    foot = np.interp(c.x1[:, 1], [.09, .2], [.016, .002]); x = sim(v, f, c.B, thick, foot, pin=v[:, 1] > w - .035, bend=bend, comp=comp); return dict(v=x, f=f, r=v, waist=w)
 
 def skirt(c, hem, flare=.03):
     V = c.V; w = c.waist; yy = V.g[..., 1]; tr = V.hull(V.trunk | V.legs[0] | V.legs[1], hang=1, ymin=hem - .05, ymax=w + .1, taper=-.1); F = V.sdf(tr) - np.interp(yy, [hem, w - .1, w - .01], [flare, .012, .004]); v, f = surface(F)
-    v, f = clip(v, f, np.maximum(v[:, 1] - w, hem - v[:, 1])); v, f = remesh(v, f, .0105); x = sim(v, f, c.B, .004, None, pin=v[:, 1] > w - .03, bend=.05); return dict(v=x, f=f, r=v, waist=w)
+    v, f = clip(v, f, np.maximum(v[:, 1] - w, hem - v[:, 1])); v, f = remesh(v, f, .009); x = sim(v, f, c.B, .004, None, pin=v[:, 1] > w - .03, bend=.14); return dict(v=x, f=f, r=v, waist=w)
 
 # ---- details, all cut from the draped cloth itself so they follow every fold ----
 def patch(g, phi, off=.0022, lift=0):
@@ -82,28 +100,32 @@ def patch(g, phi, off=.0022, lift=0):
         i = int(np.flatnonzero(keep[t] if n == 1 else ~keep[t])[0]); a, b, c_ = t[i], t[(i + 1) % 3], t[(i + 2) % 3]; p, q = mid(a, b), mid(a, c_)
         out += [(a, p, q)] if n == 1 else [(p, b, c_), (p, c_, q)]
     if not out: return None
-    V_ = np.array(V_); f = np.array(out); u, inv = np.unique(f, return_inverse=True); V_ = V_[u]; f = inv.reshape(-1, 3); nn = unit(V_[:, 6:9]); base = V_[:, :3]
-    top_ = base + nn * off; vs = [top_]; rs = [V_[:, 3:6]]; fs = [f]; k = len(base)
+    V_ = np.array(V_); f = np.array(out); u, inv = np.unique(f, return_inverse=True); V_ = V_[u]; e_ = np.maximum(-np.r_[P, np.zeros(max(0, u.max() + 1 - len(P)))][u], 0); f = inv.reshape(-1, 3); nn = unit(V_[:, 6:9]); base = V_[:, :3]
+    top_ = base + nn * off; vs = [top_]; rs = [V_[:, 3:6]]; fs = [f]; es = [e_]; k = len(base)
     for l in loops(f):
-        a = np.arange(len(l)); vs.append(base[l] - nn[l] * .001); rs.append(V_[l, 3:6]); b = (a + 1) % len(l); fs.append(np.c_[l[a], k + a, l[b]]); fs.append(np.c_[l[b], k + a, k + b]); k += len(l)
-    return dict(v=np.concatenate(vs), f=np.concatenate(fs), r=np.concatenate(rs))
+        a = np.arange(len(l)); vs.append(base[l] - nn[l] * .003); rs.append(V_[l, 3:6]); es.append(np.zeros(len(l))); b = (a + 1) % len(l); fs.append(np.c_[l[a], k + a, l[b]]); fs.append(np.c_[l[b], k + a, k + b]); k += len(l)
+    return dict(v=np.concatenate(vs), f=np.concatenate(fs), r=np.concatenate(rs), e=np.concatenate(es))
+def rim(v, f):
+    """Distance from every vertex to the nearest raw edge."""
+    p = [v[l][:, None] * (1 - t) + np.roll(v[l], -1, 0)[:, None] * t for l in loops(f) for t in (np.linspace(0, .8, 5)[None, :, None],)]
+    return cKDTree(np.concatenate([q.reshape(-1, 3) for q in p])).query(v)[0] if p else np.full(len(v), 1.)
 def hems(g, depth=.012, th=.0022):
     """Turn every raw edge inwards so cloth has visible thickness."""
-    v, f, r = g['v'], g['f'], g['r']; n = normals(v, f); V_ = [v]; R = [r]; F_ = [f]; k = len(v); cen = {}
+    v, f, r = g['v'], g['f'], g['r']; n = normals(v, f); V_ = [v]; R = [r]; F_ = [f]; k = len(v); E_ = [g['e'] if 'e' in g else rim(v, f)]
     for l in loops(f):
         if len(l) < 8: continue
         a = np.arange(len(l)); b = (a + 1) % len(l); tan = unit(v[l[b]] - v[l[a - 1]]); inw = unit(np.cross(n[l], tan)); 
         c1 = v[l] - n[l] * th; c2 = c1 + inw * depth * -1
         chk = np.sign(((v[f].mean(1)[cKDTree(v[f].mean(1)).query(v[l])[1]] - v[l]) * inw).sum(1).mean()); c2 = c1 + inw * depth * chk
-        V_ += [c1, c2]; R += [r[l], r[l]]
+        V_ += [c1, c2]; R += [r[l], r[l]]; E_.append(np.zeros(2 * len(l)))
         F_ += [np.c_[l[a], k + a, l[b]], np.c_[l[b], k + a, k + b], np.c_[k + a, k + len(l) + a, k + b], np.c_[k + b, k + len(l) + a, k + len(l) + b]]; k += 2 * len(l)
-    return dict(v=np.concatenate(V_), f=np.concatenate(F_), r=np.concatenate(R))
+    return dict(v=np.concatenate(V_), f=np.concatenate(F_), r=np.concatenate(R), e=np.concatenate(E_))
 def grid(P, closed=False):
     """Triangulate an (n,m,3) lattice."""
     n, m = P.shape[:2]; f = []; idx = np.arange(n * m).reshape(n, m); e = n if closed else n - 1
     for i in range(e):
         j = (i + 1) % n; a, b, c_, d = idx[i, :-1], idx[i, 1:], idx[j, :-1], idx[j, 1:]; f += [np.c_[a, c_, b], np.c_[b, c_, d]]
-    v = P.reshape(-1, 3); return dict(v=v, f=np.concatenate(f), r=v.copy())
+    v = P.reshape(-1, 3); L = lambda q, ax: np.concatenate([np.zeros_like(q.take([0], ax)), np.cumsum(q, ax)], ax); U = L(np.linalg.norm(np.diff(P, axis=0), axis=2).mean(1, keepdims=True).repeat(m, 1), 0); W = L(np.linalg.norm(np.diff(P, axis=1), axis=2), 1); return dict(v=v, f=np.concatenate(f), r=v.copy(), uv=np.stack([U, W], -1).reshape(-1, 2))  # a piece of its own, with its own straight grain
 def resample(p, n, closed=False):
     if closed: p = np.vstack([p, p[:1]])
     d = np.r_[0, np.cumsum(np.linalg.norm(np.diff(p, axis=0), axis=1))]; q = np.linspace(0, d[-1], n, endpoint=not closed); return np.stack([np.interp(q, d, p[:, i]) for i in range(3)], 1)
@@ -117,13 +139,22 @@ def neckloop(g, n=96, open_=False):
     q = resample(p, n, True)
     for _ in range(6): q = (np.roll(q, 1, 0) + 2 * q + np.roll(q, -1, 0)) / 4
     return q
-def collar(p, stand=.026, fall=.042, point=.028, gap=.012, cen=None):
-    """Two-piece shirt collar: a band that stands, then a leaf that folds over with points at the front."""
-    n = len(p); u = np.linspace(0, 1, n); c_ = p.mean(0); out = p - c_; out[:, 1] = 0; out = unit(out); w = np.clip(np.minimum(u, 1 - u) / .5, 0, 1); front = np.exp(-(w / .2) ** 2)
-    p = p.copy(); p[:, 0] += np.where(u < .5, 1, -1) * np.sign(p[n // 4, 0]) * gap * front * .5
-    a = p; st = p - out * .004 + UP * (stand * (1 - .35 * front))[:, None]; rim = st + out * .004 + UP * .002
-    L = (fall + point * front)[:, None]; down = unit(out * (.34 - .1 * front[:, None]) - UP + np.array([0, 0, .1]) * front[:, None]); e = rim + out * .003 + down * L; mid = (rim + e) / 2 + out * .0025
-    return grid(np.stack([a, st, rim, rim * .5 + mid * .5 + out * .002, mid, e, e - out * .003, mid - out * .004], 1))
+def collar(p, stand=.03, fall=.046, point=.026, gap=.012, on=None, spread=.034):
+    """Two-piece shirt collar: a band that stands and leans to the neck, then a leaf that folds over it and ends in two points. The leaf rests on the garment `on`."""
+    n = len(p); d = np.r_[0, np.cumsum(np.linalg.norm(np.diff(p, axis=0), axis=1))]; m = np.minimum(d, d[-1] - d); c_ = p.mean(0); out = p - c_; out[:, 1] = 0; out = unit(out); sd = np.where(np.arange(n) < n / 2, 1, -1) * np.sign(p[n // 4, 0]); X = np.array([1., 0, 0])
+    f1 = np.clip(1 - m / .085, 0, 1) ** 1.15; f2 = np.exp(-(m / .05) ** 2); p = p.copy(); p[:, 0] += sd * gap * f2 * .5
+    st = p - out * .007 + UP * (stand * (1 - .22 * f2))[:, None]; rim = st + out * .003 + UP * .0025; roll = rim + out * .0035 - UP * .003
+    L = fall + point * f1; down = unit(out * (.42 - .1 * f1[:, None]) - UP); e = roll + down * L[:, None] + (sd * spread * f1)[:, None] * X; rows = [p, st, rim, roll] + [roll + (e - roll) * t + out * .0035 * np.sin(t * np.pi) for t in (.3, .65, 1)]; e = rows[-1]; rows += [e - out * .0025, roll + (e - roll) * .5 - out * .001]
+    if on is not None:  # lie on the shirt, never inside it
+        t_ = cKDTree(on['v']); nn = normals(on['v'], on['f'])
+        for k, lift in ((4, .006), (5, .006), (6, .006), (7, .0035), (8, .003)):
+            for _ in range(2):
+                dd, i = t_.query(rows[k], k=5); w = 1 / (dd + 1e-3); w /= w.sum(1, keepdims=True); q = (on['v'][i] * w[..., None]).sum(1); a = unit((nn[i] * w[..., None]).sum(1)); h = ((rows[k] - q) * a).sum(1); rows[k] = rows[k] + a * np.maximum(lift - h, 0)[:, None]
+            if k == 6: rows[k][1:-1] = (rows[k][:-2] + 2 * rows[k][1:-1] + rows[k][2:]) / 4
+    return sewn(grid(np.stack(rows, 1)), n, 6, 3)
+def sewn(g, n, edge, top=0):
+    """Distance to the outer edge of a collar leaf, so it can be top-stitched."""
+    u = g['uv'].reshape(n, -1, 2); d = np.minimum(np.abs(u[..., 1] - u[:, [edge], 1]), np.minimum(u[..., 0], u[-1:, :, 0] - u[..., 0])); d[:, :top] = 1; g['e'] = d.reshape(-1); return g
 def band(p, h=.03, lean=.004, th=.003, gap=0):
     c_ = p.mean(0); o = p - c_; o[:, 1] = 0; o = unit(o); a = p + o * th; b = p - o * lean + UP * h; m = (a + b) / 2 + o * th * .6; return grid(np.stack([p - UP * .004 + o * .001, a, m, b + o * th, b + UP * .002, b - o * .001, p - o * .001], 1), closed=not gap)
 def tube(path, r, k=8, closed=False, flat=1.):
@@ -139,13 +170,9 @@ def front(g, x, y, z=1):
 def buttons(g, x, ys, r=.0055): return [disc(p + n * .0015, n, r) for p, n in (front(g, x, y) for y in ys)]
 def rect(g, x0, x1, y0, y1, z=1, r=.008):
     """Rounded rectangle on the front or back, in fabric coordinates."""
-    v = g['r']; q = np.maximum(np.abs(v[:, 0] - (x0 + x1) / 2) - (x1 - x0) / 2 + r, 0); w = np.maximum(np.abs(v[:, 1] - (y0 + y1) / 2) - (y1 - y0) / 2 + r, 0); d = np.hypot(q, w) - r; return np.where(normals(g['r'], g['f'])[:, 2] * z > .1, d, 9)
+    v = g['r']; q = np.abs(v[:, 0] - (x0 + x1) / 2) - (x1 - x0) / 2 + r; w = np.abs(v[:, 1] - (y0 + y1) / 2) - (y1 - y0) / 2 + r; d = np.hypot(np.maximum(q, 0), np.maximum(w, 0)) + np.minimum(np.maximum(q, w), 0) - r; return np.where(normals(g['r'], g['f'])[:, 2] * z > .1, d, 9)
 def merge(*gs):
-    v, f, r, k = [], [], [], 0
-    for g in gs:
-        if g is None: continue
-        v.append(g['v']); f.append(g['f'] + k); r.append(g['r']); k += len(g['v'])
-    return dict(v=np.concatenate(v), f=np.concatenate(f), r=np.concatenate(r))
+    gs = [g for g in gs if g is not None]; k = np.cumsum([0] + [len(g['v']) for g in gs]); return dict(v=np.concatenate([g['v'] for g in gs]), f=np.concatenate([g['f'] + o for g, o in zip(gs, k)]), r=np.concatenate([g['r'] for g in gs]), e=np.concatenate([g['e'] if 'e' in g else np.full(len(g['v']), 1.) for g in gs]), uv=np.concatenate([g['uv'] if 'uv' in g else np.full((len(g['v']), 2), np.nan) for g in gs]))
 
 # ---- parts: 0 cloth, 1 raised cloth, 2 rib, 3 buttons/metal, 4 second colour, 5 sole ----
 def build(c, k):
@@ -154,37 +181,37 @@ def build(c, k):
     def cuffs(g, w, t0, part=2, off=.002): t = arm(g); add(part, patch(g, np.where(t > 0, (t0 - w - t) * .5, 9), off))
     def neckrib(g, w=.018, off=.0018): p = neckloop(g); d = cKDTree(p).query(g['v'])[0]; add(2, patch(g, d - w, off))
     if k in ('tee', 'tank', 'polo', 'camp', 'henley'):
-        g = top(c, **{'henley': dict(sleeve=.985, hem=.0, ease=.019, aease=.017, neck=(.024, .03), tilt=.62), 'tee': dict(sleeve=.33, hem=.0, ease=.021, neck=(.022, .03), tilt=.62), 'tank': dict(sleeve=0, hem=.0, ease=.014, neck=(-.03, .04), tilt=1.), 'polo': dict(sleeve=.33, hem=.0, ease=.019, neck=(.018, .024), tilt=.8, bend=.12), 'camp': dict(sleeve=.38, hem=-.005, ease=.032, aease=.03, neck=(.016, .03), tilt=.85, bend=.06)}[k]); add(0, hems(g))
+        g = top(c, **{'henley': dict(sleeve=1.02, hem=.0, ease=.019, aease=.017, neck=(.024, .03), tilt=.62), 'tee': dict(sleeve=.33, hem=.0, ease=.018, neck=(.022, .03), tilt=.62, bend=.13), 'tank': dict(sleeve=0, hem=.0, ease=.014, neck=(.02, .03) if fem else (-.03, .04), tilt=.66 if fem else 1.), 'polo': dict(sleeve=.33, hem=.0, ease=.019, neck=(.018, .024), tilt=.8, bend=.12), 'camp': dict(sleeve=.38, hem=-.005, ease=.032, aease=.03, neck=(.026, .03) if fem else (.016, .03), tilt=.66 if fem else .85, bend=.13)}[k]); add(0, hems(g))
         if k in ('tee', 'tank', 'henley'): neckrib(g, .017 if k != 'tank' else .012)
-        if k == 'henley': y = neckloop(g)[:, 1].min(); add(1, patch(g, rect(g, -.015, .015, y - .125, y + .05), .002)); [add(3, b) for b in buttons(g, 0, [y - .025, y - .065, y - .105], .0045)]; cuffs(g, .05, .985)
-        if k == 'polo': p = neckloop(g); add(1, collar(p, .02, .036, .02, .01)); y = p[:, 1].min(); add(1, patch(g, rect(g, -.016, .016, y - .13, y + .05), .002)); [add(3, b) for b in buttons(g, 0, [y - .035, y - .08, y - .118], .005)]; cuffs(g, .035, .33)
-        if k == 'camp': p = neckloop(g); add(1, collar(p, .012, .05, .035, .05)); y = p[:, 1].min(); add(1, patch(g, rect(g, -.017, .017, 0, y + .05), .0018)); [add(3, b) for b in buttons(g, 0, np.arange(y - .05, c.hip + .06, -.095))]; add(1, patch(g, rect(g, .055, .15, y - .2, y - .085), .0022))
+        if k == 'henley': y = neckloop(g)[:, 1].min(); add(1, patch(g, rect(g, -.015, .015, y - .125, y + .05), .002)); [add(3, b) for b in buttons(g, 0, [y - .025, y - .065, y - .105], .0045)]; cuffs(g, .05, 1.02)
+        if k == 'polo': p = neckloop(g); add(1, collar(p, .022, .036, .02, .012, g, .02)); y = p[:, 1].min(); add(1, patch(g, rect(g, -.016, .016, y - .13, y + .05), .002)); [add(3, b) for b in buttons(g, 0, [y - .035, y - .08, y - .118], .005)]; cuffs(g, .035, .33)
+        if k == 'camp': p = neckloop(g); y = p[:, 1].min(); d = cKDTree(p).query(g['v'])[0]; fr = np.clip((g['v'][:, 2] - p[:, 2].mean()) / .05, 0, 1); drop = np.maximum(0, p[0, 1] - g['v'][:, 1]); add(1, patch(g, np.maximum(d - .046 - .03 * fr, np.where(fr > 0, .004 + drop * .75 - np.abs(g['v'][:, 0]), -9)), .0055)); add(1, band(p, .011, .003, .004)); add(1, patch(g, rect(g, -.017, .017, 0, y + .05), .0018)); [add(3, b) for b in buttons(g, 0, np.arange(y - .05, c.hip + .06, -.095))]; add(1, patch(g, rect(g, .055, .15, y - .2, y - .085), .0022))
     elif k == 'shirt':
-        g = top(c, sleeve=.985, hem=-.03, ease=.021, aease=.02, neck=(.02, .024), tilt=.75, bend=.09); add(0, hems(g)); p = neckloop(g); add(1, collar(p)); y = p[:, 1].min(); add(1, patch(g, rect(g, -.017, .017, 0, y + .05), .0018)); [add(3, b) for b in buttons(g, 0, np.arange(y - .055, c.hip + .02, -.092))]; cuffs(g, .115, .985, 1); add(1, patch(g, rect(g, .055, .145, y - .2, y - .085), .002))
+        g = top(c, sleeve=1.02, hem=-.02, ease=.016, aease=.013, neck=(.034 if fem else .026, .024), tilt=.75, bend=.16, tail=.05, waist=.014 if fem else .004); add(0, hems(g)); p = neckloop(g); add(1, collar(p, on=g)); y = p[:, 1].min(); add(1, patch(g, rect(g, -.017, .017, 0, y + .05), .0018)); [add(3, b) for b in buttons(g, 0, np.arange(y - .055, c.hip + .02, -.092))]; cuffs(g, .115, 1.02, 1); add(1, patch(g, rect(g, .055, .145, y - .2, y - .085), .002))
     elif k in ('knit', 'turtleneck', 'hoodie'):
-        h = k == 'hoodie'; g = top(c, sleeve=1.0, hem=.0 if h else .01, ease=.034 if h else .024, aease=.032 if h else .022, neck=(.024, .03) if k == 'knit' else (.032, .03), tilt=.55, thick=.006, bend=.3, edge=.0105, scale=1.01, hang=1, taper=.14); add(0, hems(g, th=.004)); cuffs(g, .11 if h else .1, 1.0); add(2, patch(g, hemd(g) - .055, .003))
+        h = k == 'hoodie'; g = top(c, sleeve=1.03, hem=.0 if h else .01, ease=.034 if h else .024, aease=.032 if h else .022, neck=(.024, .03) if k == 'knit' else (.032, .03), tilt=.55, thick=.006, bend=.3, edge=.0086, scale=1.01, hang=1, taper=.14); add(0, hems(g, th=.004)); cuffs(g, .11 if h else .1, 1.03); add(2, patch(g, hemd(g) - .055, .003))
         if k == 'knit': neckrib(g, .024, .003)
         if k == 'turtleneck': p = neckloop(g); add(2, band(p, .062, .004, .006)); q = p + UP * .058; add(2, band(q, -.04, -.007, .006))
         if h:
-            p = neckloop(g); u = np.linspace(0, 2 * np.pi, len(p), endpoint=False); back = (1 - np.cos(u)) / 2; o = p - p.mean(0); o[:, 1] = 0; o = unit(o); A = np.linspace(0, 2 * np.pi, 13); rr = .017 + .03 * back; rows = []
-            ctr = p + o * (rr * .55)[:, None] + UP * (.012 + .012 * back)[:, None]
-            for a in A: rows.append(ctr + (rr * np.cos(a))[:, None] * o * (1 + .35 * back)[:, None] + UP * (rr * np.sin(a) * (1 + .15 * back) - .03 * back * (np.cos(a) > 0) * np.cos(a))[:, None])
+            p = neckloop(g); u = np.linspace(0, 2 * np.pi, len(p), endpoint=False); back = (1 - np.cos(u)) / 2; o = p - p.mean(0); o[:, 1] = 0; o = unit(o); A = np.linspace(0, 2 * np.pi, 13); rr = .012 + .036 * back; rows = []
+            ctr = p + o * (rr * .55 + .016 * back)[:, None] + UP * (.009 - .012 * back)[:, None]
+            for a in A: rows.append(ctr + (rr * np.cos(a))[:, None] * o * (1 + .35 * back)[:, None] + UP * (rr * np.sin(a) * (1 - .35 * back) - .055 * back * max(np.cos(a), 0))[:, None])
             add(1, grid(np.stack(rows, 1), True)); add(1, patch(g, np.maximum(rect(g, -.15, .15, c.hip + .065, c.hip + .24), (np.abs(g['r'][:, 0]) - .15 + np.maximum(0, g['r'][:, 1] - c.hip - .12) * .5)), .004))
             for s in (-1, 1): q, n = front(g, s * .035, p[:, 1].min() - .01); path = np.array([q + n * .006 + UP * .03, q + n * .008, q + n * .009 - UP * .06, q + n * .01 - UP * .13 + [s * .004, 0, 0]]); add(4, tube(resample(path, 14), .0028, 6))
     elif k == 'kurta':
-        g = top(c, sleeve=.97, hem=-.3, ease=.026, aease=.024, neck=(.022, .024), tilt=.75, slit=.2, bend=.05, taper=.02, edge=.0105); add(0, hems(g)); p = neckloop(g); add(1, band(p, .03)); y = p[:, 1].min(); add(1, patch(g, rect(g, -.017, .017, y - .34, y + .05), .002)); [add(3, b) for b in buttons(g, 0, np.arange(y - .05, y - .33, -.07), .005)]; t = arm(g)
+        g = top(c, sleeve=1.02, hem=-.3, ease=.026, aease=.022, neck=(.036 if fem else .028, .024), tilt=.75, slit=.17, bend=.24, taper=.02, edge=.0086); add(0, hems(g)); p = neckloop(g); add(1, band(p, .03, .009)); y = p[:, 1].min(); add(1, patch(g, rect(g, -.017, .017, y - .34, y + .05), .002)); [add(3, b) for b in buttons(g, 0, np.arange(y - .05, y - .33, -.07), .005)]; t = arm(g)
     elif k in ('dress',):
-        g = top(c, sleeve=.2, hem=c.knee - c.hip + .03, ease=.013, aease=.016, neck=(-.01, .035), tilt=.85, waist=.012, taper=-.05, bend=.04, edge=.0105); add(0, hems(g)); neckrib(g, .012, .0012); add(1, patch(g, abs(g['r'][:, 1] - W - .05) - .014, .002))
+        g = top(c, sleeve=.2, hem=c.knee - c.hip + .03, ease=.013, aease=.016, neck=(-.01, .035), tilt=.85, waist=.03, taper=-.05, bend=.12, edge=.0088); add(0, hems(g)); neckrib(g, .012, .0012); add(1, patch(g, abs(g['r'][:, 1] - W - .05) - .014, .002))
     elif k in ('blazer', 'overshirt', 'denimjacket', 'bomber', 'coat', 'puffer', 'gilet', 'cardigan'):
         bt = W + .02; ny = neck_y
         vee = lambda y: np.where(y > bt, .012 + (y - bt) / (ny - bt) * .062, .012 + (bt - y) * .16)
         strt = lambda y: .034 + np.maximum(0, y - ny + .06) * .25
-        S = {'cardigan': dict(sleeve=1.0, hem=.0, ease=.03, aease=.024, open_=lambda y: np.where(y > bt + .06, .022 + (y - bt - .06) / (ny - bt - .06) * .055, .022), neck=(.032, .02), tilt=.4, bend=.25, thick=.006), 'blazer': dict(sleeve=.97, hem=-.03, ease=.026, aease=.019, button=[bt - .015], open_=vee, neck=(.03, .02), tilt=.35, bend=.45, thick=.006), 'coat': dict(sleeve=1.0, hem=c.knee - c.hip + .03, ease=.038, aease=.027, button=[bt - .015, bt - .13], open_=lambda y: vee(y) + .012, neck=(.032, .02), tilt=.35, bend=.5, thick=.008, taper=.0, edge=.0115),
-             'overshirt': dict(sleeve=.99, hem=-.03, ease=.031, aease=.024, open_=strt, neck=(.032, .02), tilt=.4, bend=.2, thick=.005), 'denimjacket': dict(sleeve=.99, hem=.07, ease=.029, aease=.022, open_=strt, neck=(.032, .02), tilt=.4, bend=.35, thick=.005),
-             'bomber': dict(sleeve=1.0, hem=.055, ease=.038, aease=.03, open_=strt, neck=(.032, .02), tilt=.4, bend=.35, thick=.006, scale=1.02), 'puffer': dict(sleeve=1.0, hem=.03, ease=.042, aease=.034, open_=strt, neck=(.036, .02), tilt=.35, bend=.5, thick=.01, edge=.0095), 'gilet': dict(sleeve=0, hem=.02, ease=.036, aease=.02, open_=strt, neck=(.03, .02), tilt=.4, bend=.4, thick=.008)}[k]
+        S = {'cardigan': dict(sleeve=1.03, hem=.0, ease=.03, aease=.024, open_=lambda y: np.where(y > bt + .06, .022 + (y - bt - .06) / (ny - bt - .06) * .055, .022), neck=(.032, .02), tilt=.4, bend=.25, thick=.006), 'blazer': dict(sleeve=1.0, hem=-.03, ease=.026, aease=.019, button=[bt - .015], open_=vee, neck=(.03, .02), tilt=.35, bend=.45, thick=.006), 'coat': dict(sleeve=1.03, hem=c.knee - c.hip + .03, ease=.038, aease=.027, button=[bt - .015, bt - .13], open_=lambda y: vee(y) + .012, neck=(.032, .02), tilt=.35, bend=.5, thick=.008, taper=.0, edge=.0096),
+             'overshirt': dict(sleeve=1.02, hem=-.03, ease=.031, aease=.024, open_=strt, neck=(.032, .02), tilt=.4, bend=.2, thick=.005), 'denimjacket': dict(sleeve=1.02, hem=.07, ease=.029, aease=.022, open_=strt, neck=(.032, .02), tilt=.4, bend=.35, thick=.005),
+             'bomber': dict(sleeve=1.03, hem=.055, ease=.038, aease=.03, open_=strt, neck=(.032, .02), tilt=.4, bend=.35, thick=.006, scale=1.02), 'puffer': dict(sleeve=1.03, hem=.03, ease=.042, aease=.034, open_=strt, neck=(.036, .02), tilt=.35, bend=.5, thick=.01, edge=.0095), 'gilet': dict(sleeve=0, hem=.02, ease=.036, aease=.02, open_=strt, neck=(.03, .02), tilt=.4, bend=.4, thick=.008)}[k]
         g = top(c, body=jb, comp=.2, **S); r = g['r']; ax = np.abs(r[:, 0]); fr = r[:, 2] > V.neckc[2] - .02; op = S['open_']; de = np.where(fr, ax - op(r[:, 1]), 9)
         if k == 'puffer' or k == 'gilet':
-            t = arm(g); per = .062; ph = np.where(t > 0, t * .55 / per, (r[:, 1] - c.hip) / per); g['v'] = g['v'] + normals(g['v'], g['f']) * ((.016 if k == 'puffer' else .009) * np.sqrt(np.abs(np.sin(ph * np.pi))) - .004)[:, None]
+            t = arm(g); per = .062; ph = np.where(t > 0, t * .55 / per, (r[:, 1] - c.hip) / per); g['v'] = g['v'] + normals(g['v'], g['f']) * ((.016 if k == 'puffer' else .009) * np.sqrt(np.abs(np.sin(ph * np.pi))) - .004)[:, None] * np.clip(rim(g['v'], g['f']) / .03, 0, 1)[:, None] ** .5
         add(0, hems(g, .02, .004))
         yo = r[:, 1]; nl = [l for l in loops(g['f'])][0]; lp = g['v'][nl]; lr = g['r'][nl]
         # the neck edge: the part of the long front-and-neck loop that lies on the neck plane
@@ -196,7 +223,7 @@ def build(c, k):
             elif k in ('bomber',): add(2, bandopen(q, .042))
             elif k == 'puffer': add(1, bandopen(q, .06, .012))
             elif k == 'gilet': add(1, bandopen(q, .04, .006))
-            elif k != 'cardigan': add(1, collar(q, .024, .052, .022, 0))
+            elif k != 'cardigan': add(1, collar(q, .024, .052, .022, 0, g, .02))
         if k in ('blazer', 'coat'):
             top_ = ny - .01; wmax = .082 if k == 'blazer' else .1; u = np.clip((yo - bt) / (top_ - bt), 0, 1); width = wmax * np.where(u < .74, u / .74, np.where(u < .79, .62, .8)) ** .9
             add(1, patch(g, np.where(fr & (yo > bt - .002), de - width, 9), .0045)); dy = c.hip + .075
@@ -207,11 +234,11 @@ def build(c, k):
             if k in ('overshirt', 'denimjacket'):
                 for s in (-1, 1):
                     a = sorted((s * .075, s * .175)); add(1, patch(g, rect(g, *a, ny - .27, ny - .15), .0025)); add(1, patch(g, rect(g, *a, ny - .175, ny - .14), .0045))
-                xb = -strt(np.array([W]))[0] - .015; [add(3, b) for b in buttons(g, xb, np.arange(ny - .09, r[:, 1].min() + .04, -.1), .0075)]; cuffs(g, .085, .99, 1); add(1, patch(g, hemd(g) - (.04 if k == 'denimjacket' else .02), .002))
-            if k in ('bomber', 'cardigan'): cuffs(g, .1, 1.0); add(2, patch(g, hemd(g) - .06, .003))
+                xb = -strt(np.array([W]))[0] - .015; [add(3, b) for b in buttons(g, xb, np.arange(ny - .09, r[:, 1].min() + .04, -.1), .0075)]; cuffs(g, .085, 1.02, 1); add(1, patch(g, hemd(g) - (.04 if k == 'denimjacket' else .02), .002))
+            if k in ('bomber', 'cardigan'): cuffs(g, .1, 1.03); add(2, patch(g, hemd(g) - .06, .003))
             if k == 'cardigan': [add(3, b) for b in buttons(g, -.036, np.arange(bt + .03, r[:, 1].min() + .04, -.095), .0075)]
     elif k in ('jeans', 'chinos', 'trousers', 'cargos', 'joggers', 'shorts', 'dhoti'):
-        S = {'dhoti': dict(leg=(.034, .07), ease=.03, hem=.07, bend=.03, taper=.0, thick=.003), 'jeans': dict(leg=(.009, .01), ease=.007, bend=.3, taper=.12, comp=.2), 'chinos': dict(leg=(.01, .012), ease=.008, bend=.3, taper=.11), 'trousers': dict(leg=(.017, .02), ease=.016, bend=.1, taper=.06), 'cargos': dict(leg=(.021, .024), ease=.015, bend=.16, taper=.06), 'joggers': dict(leg=(.022, .026), ease=.016, hem=.075, bend=.14, taper=.1), 'shorts': dict(leg=(.024, .036), ease=.013, hem=c.knee + .06, bend=.12, taper=.03)}[k]
+        S = {'dhoti': dict(leg=(.034, .07), ease=.03, hem=.07, bend=.07, taper=.0, thick=.003), 'jeans': dict(leg=(.009, .01), ease=.007, bend=.3, taper=.12, comp=.2), 'chinos': dict(leg=(.01, .012), ease=.008, bend=.3, taper=.11), 'trousers': dict(leg=(.017, .02), ease=.014, bend=.34, taper=.07), 'cargos': dict(leg=(.021, .024), ease=.015, bend=.3, taper=.06), 'joggers': dict(leg=(.022, .026), ease=.016, hem=.075, bend=.26, taper=.1), 'shorts': dict(leg=(.024, .036), ease=.013, hem=c.knee + .06, bend=.28, taper=.03)}[k]
         g = bottom(c, **S); r = g['r']; w = g['waist']; add(0, hems(g)); y = r[:, 1] - .012 * (V.neckc[2] - r[:, 2]) / .1; add(2 if k == 'joggers' else 1, patch(g, w - .036 - y, .0022))
         if k == 'dhoti':  # gathered front pleats that fall from the waist
             for i, x in enumerate((-.034, -.012, .012, .034)): add(1, patch(g, rect(g, x - .009, x + .009, c.knee - .02, w - .02, r=.006), .006 + .003 * (i % 2)))
@@ -250,7 +277,7 @@ def shoes(c, k, add):
         E = nd.distance_transform_edt; sd = (E(~m) - E(m)) * h; Y = g[..., 1]; Z = g[..., 2]; fz = (Z - heel) / L
         fd = nd.gaussian_filter((E(~fp) - E(fp)) * h, 3.5) - .001; ext = .014 if dress else .008; cz = np.clip((fz - .75) / .25, 0, 1); fdy = fd[:, None, :].repeat(n[1], 1)
         # a last: longer and cleaner than the foot, toe box rounded
-        roof = .062 - .026 * np.clip((fz - .55) / .5, 0, 1) if not k in ('sneakers', 'hightops') else .07 - .022 * np.clip((fz - .55) / .5, 0, 1)
+        roof = .062 - .028 * np.clip((fz - .5) / .5, 0, 1) if not k in ('sneakers', 'hightops') else .068 - .03 * np.clip((fz - .5) / .5, 0, 1)
         last = np.maximum(nd.shift(fdy, (0, 0, ext / h), mode='nearest'), 0 - 9); last = np.minimum(last, fdy) - .006; box_ = -smin(-last, roof - Y, .034); up = smin(sd - .0055, np.where(fz > .5, box_, .05), .014); up = nd.gaussian_filter(up, 2.2)
         top_y = {'sneakers': .078, 'hightops': .15, 'loafers': .066, 'derbies': .076, 'boots': .175, 'sandals': .2}[k]
         def mc(F, q=1.): v, f, _, _ = measure.marching_cubes(nd.gaussian_filter(F, .9), 0, spacing=(h,) * 3); v = v + lo; t = trimesh.Trimesh(v, f[:, ::-1]); t = max(t.split(only_watertight=False), key=lambda x: len(x.faces)); return np.array(t.vertices), np.array(t.faces)
@@ -274,7 +301,7 @@ def shoes(c, k, add):
             for t in np.linspace(.4, .66, 5):
                 i = np.flatnonzero((abs(fz2 - t) < .02) & (nn[:, 1] > .1)); x0 = xc[i].mean(); ps = []
                 for dx in np.linspace(-.021, .021, 7): j = i[np.argmin(abs(u['v'][i, 0] - x0 - dx))]; ps.append(u['v'][j] + nn[j] * .0045)
-                add(4 if k == 'hightops' else 3, tube(resample(np.array(ps), 9), .0021, 6))
+                add(4 if k == 'hightops' else 3, tube(resample(np.array(ps), 9), .0027, 6, flat=.6))
         if k == 'loafers':
             add(1, patch(u, np.maximum(np.abs(fz2 - .57) * L - .016, .02 - u['v'][:, 1]), .003)); top_mask = np.where(nn[:, 1] > .35, np.abs(np.hypot((u['v'][:, 0] - np.median(u['v'][nn[:, 1] > .5, 0])) / .034, (fz2 - .62) / .27) - 1) * .03 - .0035, 9); add(1, patch(u, np.maximum(top_mask, (.5 - fz2) * L), .002))
         if k == 'boots':
@@ -349,13 +376,13 @@ def joint1(c, n):  # a joint after posing: ride the nearest body ring
 
 # ---- fit to the other builds and write GLB ----
 _b = {}
-def fitted(c, v, under=False):
+def fitted(c, v, r):
     """Follow each build: take the body's own change under every point, smoothed so cloth bridges cleanly, and keep clearance."""
-    out = {}
-    d, i = c.t1.query(v, k=10); w = 1 / (d ** 2 + 2e-5); w /= w.sum(1, keepdims=True)
+    out = {}; worn = np.abs(r - v).max(1) < 1e-9  # pieces built straight on the finished pose; the rest is matched where arms and body are still apart
+    d, i = c.t0.query(r, k=10); d1, i1 = c.t1.query(v, k=10); d[worn], i[worn] = d1[worn], i1[worn]; w = 1 / (d ** 2 + 2e-5); w /= w.sum(1, keepdims=True)
     for b in BUILDS:
         if b == 'regular': continue
-        if (c.g, b) not in _b: _b[c.g, b] = Body(c.g, b).pose(1)[:NB]
+        if (c.g, b) not in _b: _b[c.g, b] = person(c.g, b)[:NB]
         q = _b[c.g, b]; out[b] = ((q - c.x1)[i] * w[..., None]).sum(1)
     return out
 def write(path, prims, builds, extras_=None):
@@ -369,7 +396,7 @@ def write(path, prims, builds, extras_=None):
     q = lambda v: np.c_[np.round(np.clip(v / S, -1, 1) * 32767), np.zeros(len(v))].astype('<i2')
     P = []
     for g in prims:
-        A = dict(POSITION=put(q(g['v']), 5122, 'VEC3', True, mm=True), TEXCOORD_0=put(g['uv'].astype('<f4'), 5126, 'VEC2'), _MAT=put(g['mat'].astype('u1'), 5121, 'VEC4', True)); t = [dict(POSITION=put(q(g['d'][b]), 5122, 'VEC3', True, mm=True)) for b in builds]; f = g['f'].astype('<u4' if len(g['v']) > 65535 else '<u2'); P.append(dict(attributes=A, **({'targets': t} if t else {}), indices=put(f.reshape(-1), 5125 if len(g['v']) > 65535 else 5123, 'SCALAR', target=34963)))
+        A = dict(POSITION=put(q(g['v']), 5122, 'VEC3', True, mm=True), TEXCOORD_0=put(g['uv'].astype('<f4'), 5126, 'VEC2'), **(dict(TEXCOORD_1=put(np.clip(g['uv1'], 0, 1).astype('<f4'), 5126, 'VEC2')) if 'uv1' in g else {}), _MAT=put(g['mat'].astype('u1'), 5121, 'VEC4', True)); t = [dict(POSITION=put(q(g['d'][b]), 5122, 'VEC3', True, mm=True)) for b in builds]; f = g['f'].astype('<u4' if len(g['v']) > 65535 else '<u2'); P.append(dict(attributes=A, **({'targets': t} if t else {}), indices=put(f.reshape(-1), 5125 if len(g['v']) > 65535 else 5123, 'SCALAR', target=34963)))
     J = dict(asset=dict(version='2.0', generator='DRIPFIT twin tools', copyright='CC0-1.0, based on the MakeHuman base mesh'), extensionsUsed=['KHR_mesh_quantization'], extensionsRequired=['KHR_mesh_quantization'], scene=0, scenes=[dict(nodes=[0])], nodes=[dict(mesh=0, scale=[S] * 3)], meshes=[dict(primitives=P, extras=dict(targetNames=builds, **(extras_ or {})))], accessors=acc, bufferViews=views, buffers=[dict(byteLength=off)])
     j = json.dumps(J, separators=(',', ':')).encode(); j += b' ' * (-len(j) % 4); B_ = b''.join(bufs); os.makedirs(os.path.dirname(path) or '.', exist_ok=True)
     with open(path, 'wb') as h: h.write(struct.pack('<III', 0x46546C67, 2, 28 + len(j) + len(B_)) + struct.pack('<II', len(j), 0x4E4F534A) + j + struct.pack('<II', len(B_), 0x004E4942) + B_)
@@ -384,26 +411,54 @@ def covered(c, g):
     e, _ = edges(BODY_F)
     for _ in range(2): n = hit.copy(); np.logical_and.at(n, e[:, 0], hit[e[:, 1]]); np.logical_and.at(n, e[:, 1], hit[e[:, 0]]); hit = n
     return base64.b64encode(np.packbits(hit, bitorder='little').tobytes()).decode(), int(hit.sum())
+@wp.kernel
+def shade(m: wp.uint64, p: wp.array(dtype=wp.vec3), n: wp.array(dtype=wp.vec3), d: wp.array(dtype=wp.vec3), o: wp.array(dtype=float), far: float):
+    i = wp.tid(); nn = n[i]; a = wp.normalize(wp.cross(nn, wp.vec3(0.31, 0.21, 0.93))); b = wp.cross(nn, a); s = float(0.0)
+    for k in range(d.shape[0]):
+        q = wp.mesh_query_ray(m, p[i] + nn * 0.003, a * d[k][0] + b * d[k][1] + nn * d[k][2], far)
+        if q.result: s += 1.0 - 0.75 * q.t / far
+    o[i] = 1.0 - s / float(d.shape[0])
+def occlusion(v, n, f, far=.16, k=72):
+    """How open each point is to the sky of the studio: folds, armpits and the space under a collar come out darker."""
+    i = np.arange(k) + .5; z = np.sqrt(i / k); t = i * 2.399963; d = np.c_[np.sqrt(1 - z * z) * np.cos(t), np.sqrt(1 - z * z) * np.sin(t), z]; m = wp.Mesh(wp.array(v, dtype=wp.vec3), wp.array(f.flatten().astype(np.int32), dtype=wp.int32)); o = wp.zeros(len(v), dtype=float); wp.launch(shade, len(v), [m.id, wp.array(v, dtype=wp.vec3), wp.array(n, dtype=wp.vec3), wp.array(d, dtype=wp.vec3), o, far]); return o.numpy()
+LEGS = ('jeans', 'chinos', 'trousers', 'cargos', 'joggers', 'shorts', 'dhoti')
+def lay(c, k, r):
+    """Fabric coordinates in metres, measured around the body or limb from its front centre so stripes and weave do not stretch at the sides, and the signed distance to the nearest sewn seam."""
+    V = c.V; J = V.j; ar = c.armt(r); uv = r[:, :2].copy(); s = np.full(len(r), 1.); zc = V.neckc[2] + .012
+    def arc(a, b, R): return np.abs(np.arctan2(a, b)) * R
+    def near(cur, new, on): return np.where(on & (np.abs(new) < np.abs(cur)), new, cur)
+    if k in LEGS:
+        t = np.clip((r[:, 1] - J['foot_l'][1]) / (c.hip - J['foot_l'][1]), 0, 1); q = np.sign(r[:, 0]) + (r[:, 0] == 0); cx = J['foot_l'][0] + (J['thigh_l'][0] - J['foot_l'][0]) * t; cz = J['foot_l'][2] + (J['thigh_l'][2] - J['foot_l'][2]) * t; x = r[:, 0] * q - cx; z = r[:, 2] - cz; uv[:, 0] = arc(x, z, .085); s = near(s, z, np.abs(x) > .02); up = r[:, 1] > c.hip - .01; s = near(np.where(up & (x < 0), 1., s), r[:, 0], up)
+        return uv, s
+    if k == 'skirt': uv[:, 0] = arc(r[:, 0], r[:, 2] - zc, .17); return uv, near(s, r[:, 2] - zc, np.abs(r[:, 0]) > .08)
+    uv[:, 0] = arc(r[:, 0], (r[:, 2] - zc) * 1.25, .165); body = ar <= 0; sh = J['upperarm_l']; pit = sh[1] - .11
+    s = near(s, r[:, 2] - zc, body & (np.abs(r[:, 0]) > .1) & (r[:, 1] < pit)); s = near(s, r[:, 2] - zc + .012, body & (r[:, 1] > sh[1]) & (np.abs(r[:, 0]) > .06) & (np.abs(r[:, 0]) < abs(sh[0]) + .012))
+    for q, sd in (('l', 1), ('r', -1)):
+        a, b, h = (J[n + q] for n in ('upperarm_', 'lowerarm_', 'hand_')); d1, d2 = unit(b - a), unit(h - b); m = (ar > 0) & (r[:, 0] * sd > 0); low = (r - b) @ unit(d1 + d2) > 0; o = np.where(low[:, None], b, a); d = np.where(low[:, None], d2, d1); al = ((r - o) * d).sum(1); p = r - o - al[:, None] * d; out = unit(np.cross(np.cross(d, [sd, 0, 0]), d)); fr = np.cross(d, out) * sd * -1; fr = np.where((fr[:, 2] < 0)[:, None], -fr, fr)
+        uv[m, 0] = arc((p * out).sum(1), (p * fr).sum(1), .058)[m]; uv[m, 1] = (a[1] - al - low * np.linalg.norm(b - a))[m]; s = near(s, r[:, 0] * sd - abs(a[0]) - .012 + np.maximum(0, a[1] - .03 - r[:, 1]) * .28, (r[:, 0] * sd > .1) & (r[:, 1] > pit - .015) & (ar < .3))
+    return uv, s
 def bake(c, k):
     t = time.time(); parts = build(c, k); by = {}
     for p, g in parts: by.setdefault(p, []).append(g)
-    prims = []; V = c.V; tops = k in ('henley', 'tee', 'tank', 'polo', 'camp', 'shirt', 'knit', 'turtleneck', 'hoodie', 'kurta', 'dress')
-    base = parts[0][1]; seam = np.concatenate([base['v'][l] for l in loops(base['f'])] or [base['v'][:1]]) if False else None
+    prims = []; V = c.V; tops = k in ('henley', 'tee', 'tank', 'polo', 'camp', 'shirt', 'knit', 'turtleneck', 'hoodie', 'kurta', 'dress'); every = merge(*[g for _, g in parts], dict(v=c.x1, f=BODY_F, r=c.x1)); ao = occlusion(every['v'], normals(every['v'], every['f']), every['f']); at = {}; o = 0
+    worn = k in SHOES + ('belt', 'watch', 'bracelet', 'cap', 'beanie', 'bucket', 'glasses', 'necklace', 'tie', 'scarf', 'backpack', 'crossbody', 'tote', 'ring'); first = 0 if worn else len(parts[0][1]['v'])
+    back = occlusion(every['v'], -normals(every['v'], every['f']), every['f']); ao[first:] = np.maximum(ao, back)[first:]
+    for i, (_, g) in enumerate(parts): at[id(g)] = ao[o:o + len(g['v'])]; o += len(g['v'])
     for p, gs in sorted(by.items()):
-        g = merge(*gs); r = g['r']; at = c.armt(r); uv = r[:, :2].copy(); nn = normals(r, g['f'])
-        for q, s in (('l', 1), ('r', -1)):  # sleeves: lay the pattern along the arm
-            a, b = V.j['upperarm_' + q], V.j['hand_' + q]; d = unit(b - a); o = unit(np.cross(d, [0, 0, 1])); m = (at > 0) & (r[:, 0] * s > 0); uv[m] = np.c_[(r[m] - a) @ o * s + a[0], a[1] - (r[m] - a) @ d]
-        side = np.abs(nn[:, 2]) < .35; uv[:, 0] += np.where(side, (r[:, 2]) * np.sign(r[:, 0]) * -.0, 0)
-        sleeve = np.where(at > 0, 255, 0); mat = np.c_[np.full(len(r), p * 32), np.clip(np.where(at > 0, at, 0) * 200, 0, 255), sleeve, np.zeros(len(r))]
-        D = fitted(c, g['v'])
+        g = merge(*gs); r = g['r']; uv, s = (r[:, :2].copy(), np.full(len(r), 1.)) if worn else lay(c, k, r)
+        if worn: uv[:, 0] = r[:, 0] + r[:, 2]
+        own = np.isfinite(g['uv'][:, 0]); uv[own] = g['uv'][own]; s[own] = 1.
+        # packed bytes: part (top 3 bits) and how far the nearest seam is (0 at a seam, so a mere change of side far from one draws nothing), light, distance to edge (0-51 mm), signed distance to seam (+-25 mm)
+        mat = np.c_[p * 32 + np.round(np.clip(np.abs(s) / .025, 0, 1) * 31), np.concatenate([at[id(q)] for q in gs]) * 255, np.clip(g['e'] * 5000, 0, 255), np.clip(s * 5000 + 128, 0, 255)].round()
+        D = fitted(c, g['v'], r)
         if tops:  # `under` hugs the body so a jacket can go over the top
-            d, i = c.t1.query(g['v'], k=6); w = 1 / (d + 1e-3); w /= w.sum(1, keepdims=True); pt = (c.x1[i] * w[..., None]).sum(1); n = unit((c.n1[i] * w[..., None]).sum(1)); h = ((g['v'] - pt) * n).sum(1); lim = .0065 + (.0025 if p in (1, 2, 3) else 0); keep = np.clip((g['v'][:, 1] - V.neckc[1] + .035) / .03, 0, 1); D['under'] = -n * (np.maximum(0, h - lim) * (1 - keep) * (g['v'][:, 1] > c.hip - .1))[:, None]
+            on = np.abs(r - g['v']).max(1) < 1e-9; d, i = c.t0.query(r, k=6); d1, i1 = c.t1.query(g['v'], k=6); d[on], i[on] = d1[on], i1[on]; w = 1 / (d + 1e-3); w /= w.sum(1, keepdims=True); pt = (c.x1[i] * w[..., None]).sum(1); n = unit((c.n1[i] * w[..., None]).sum(1)); h = ((g['v'] - pt) * n).sum(1); lim = np.interp(g['v'][:, 1], [c.waist - .06, c.waist], [.021, .0065]) + (.0025 if p in (1, 2, 3) else 0); keep = np.clip((g['v'][:, 1] - V.neckc[1] + .035) / .03, 0, 1); D['under'] = -n * (np.maximum(0, h - lim) * (1 - keep) * np.clip((g['v'][:, 1] - c.hip - .02) / .07, 0, 1))[:, None]; near_ = cKDTree(g['v']).query(g['v'], k=14)[1]; D['under'] = D['under'][near_].mean(1)[near_].mean(1)
         else: D['under'] = np.zeros_like(g['v'])
         prims.append(dict(v=g['v'], f=g['f'], uv=uv, mat=mat, d=D))
     cov = None if k in ('necklace', 'tie', 'ring', 'glasses', 'watch', 'bracelet', 'belt', 'backpack', 'crossbody', 'tote', 'sandals', 'scarf') else covered(c, merge(*[x for _, x in parts]))[0]
     path = f'{OUT}/{c.g}/{k}.glb'; write(path, prims, ['slim', 'athletic', 'broad', 'big', 'under'], dict(parts=sorted(by), covers=cov))
     print(c.g, k, sum(len(p['v']) for p in prims), 'verts', os.path.getsize(path) // 1024, 'KB', round(time.time() - t), 's', flush=True)
-ALL = 'tee tank polo camp shirt knit turtleneck hoodie kurta blazer overshirt denimjacket bomber coat puffer gilet jeans chinos trousers cargos joggers shorts sneakers hightops loafers derbies boots sandals belt watch bracelet cap beanie bucket glasses necklace tie scarf backpack crossbody tote ring dress skirt'.split()
+ALL = 'tee tank polo camp shirt knit turtleneck hoodie kurta blazer overshirt denimjacket bomber coat puffer gilet jeans chinos trousers cargos joggers shorts henley cardigan dhoti sneakers hightops loafers derbies boots sandals belt watch bracelet cap beanie bucket glasses necklace tie scarf backpack crossbody tote ring dress skirt'.split()
 if __name__ == '__main__':
     c = Ctx(sys.argv[1]); import traceback
     for k in sys.argv[2:] or ALL:

@@ -6,10 +6,15 @@ These rebuild the two generated asset folders. The app doesn't need them to run.
 
 1. `body.py` builds the two bodies and their five builds from the MakeHuman base mesh (CC0).
 2. `garments.py <male|female> <kind…>` shapes each garment around the body and settles it with a cloth simulation (`cloth.py`).
-3. `skin.py <male|female> [hair style…]` paints skin and grows hair.
-4. `node pack.mjs <in> <out>` compresses the GLB files.
+3. `face.py` turns a head-and-shoulders portrait, rendered to line up with our own head, into an even-lit face texture on the head's second UV set. It also writes the beard overlays and the pore map. The portraits are synthetic.
+4. `skin.py <male|female> [hair style…]` paints skin and grows hair and beards.
+5. `node pack.mjs <in> <out>` compresses the GLB files.
 
-To add a garment, write `public/twin/<sex>/<kind>.glb` with the same axes, scale (metres, feet at y = 0) and the four build morph targets, then list the kind in `src/data/taxonomy.ts` and `src/twin/assets.ts`. A garment from a 3D artist or a photo-to-3D service goes in the same way.
+To add a garment, write `public/twin/<sex>/<kind>.glb` with the same axes, scale (metres, feet at y = 0) and the morph targets `slim`, `athletic`, `broad`, `big` and `under` (tucked under a jacket), then list the kind in `src/data/taxonomy.ts` and `src/twin/assets.ts`. Height and proportions need no extra targets: `warp()` in `src/twin/shape.ts` bends body, hair and clothes alike.
+
+The per-vertex `_MAT` holds part and distance to the nearest seam (x), then ambient shade and hem data. `src/twin/materials.ts` uses it for stitching, fades and folds. Fabric maps are in `public/twin/fabric`.
+
+A garment from a 3D artist or a photo-to-3D service goes in the same way.
 
 ## `classifier/` makes `public/vision/garments.json`
 

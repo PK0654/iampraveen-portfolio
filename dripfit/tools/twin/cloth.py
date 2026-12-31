@@ -5,15 +5,16 @@ from scipy.spatial import cKDTree
 from skimage import measure
 from body import Body, BODY_F
 wp.config.quiet = True; wp.init()
-VOX = .007; LO = np.array([-.78, -.03, -.36]); N = np.array([224, 272, 108])
+VOX = .007; LO = np.array([-.78, -.03, -.36]); N = np.array([224, 280, 108])
 NB = 13380
+REST = .5  # cloth is cut with the arms half lowered: wide enough to reach the armpit, close enough that sleeves hang without ballooning
 
 def smin(a, b, k): h = np.clip(.5 + .5 * (b - a) / k, 0, 1); return b * (1 - h) + a * h - k * h * (1 - h)
 
 class Volumes:
     """Signed distance fields of the A-posed body: whole trunk (made convex per slice, as cloth bridges hollows), each arm, each leg."""
     def __init__(s, B):
-        s.B = B; s.v0 = B.pose(0)[:NB]; s.v1 = B.pose(1)[:NB]
+        s.B = B; s.v0 = B.pose(REST)[:NB]; J = B.pose(REST, True); fl = B.floor; s.v1 = B.pose(1)[:NB]
         g = np.stack(np.meshgrid(*[LO[i] + VOX * np.arange(N[i]) for i in range(3)], indexing='ij'), -1); s.g = g
         m = trimesh.Trimesh(s.v0, BODY_F, process=False)
         vox = s._fill(m); idx = [B.names.index(n) for n in B.names]; W = B.W[:NB]
@@ -24,12 +25,11 @@ class Volumes:
         s.lab = lab; pts = g[vox]; near = lab[cKDTree(s.v0).query(pts)[1]]
         def part(*ks): o = np.zeros(N, bool); o[tuple(np.argwhere(vox)[np.isin(near, ks)].T)] = True; return o
         s.trunk = part(0); s.arms = [part(1), part(2)]; s.legs = [part(3), part(4)]; s.neck = part(5); s.all = vox
-        h = {k: v * 1. for k, v in B.head.items()}; low = B.pose(0)[:NB]  # joints in metres on the same floor
-        base = (B.v[:NB, 1] * .1).min(); j = lambda n: np.array([B.head[n][0], B.head[n][1], B.head[n][2]]) * .1 - [0, base, 0]
+        j = lambda n: J[n] - [0, fl, 0]
         s.j = {n: j(n) for n in B.names}; s.crotch = s._crotch(); s.waist = s.j['spine_02'][1] - .02
         s.neckc = s.j['neck_01']
     def _fill(s, m):
-        import hashlib, os; k = f"vol-{hashlib.md5(m.vertices.tobytes()).hexdigest()[:10]}.npy"
+        import hashlib, os; k = f"vol-{hashlib.md5(m.vertices.tobytes() + N.tobytes()).hexdigest()[:10]}.npy"
         if os.path.exists(k): return np.load(k)
         r = s._fill0(m); np.save(k, r); return r
     def _fill0(s, m):
@@ -59,7 +59,8 @@ def inside(m: wp.uint64, p: wp.array(dtype=wp.vec3), o: wp.array(dtype=wp.int32)
     if q.result and q.sign < 0.0: o[i] = 1
 
 def surface(F):
-    F = nd.gaussian_filter(F, 1.1); v, f, _, _ = measure.marching_cubes(F, 0, spacing=(VOX,) * 3); v = v + LO
+    # the nudge keeps flat walls off the exact grid planes, where marching cubes leaves holes
+    F = nd.gaussian_filter(F, 1.1) + 1.7e-4; v, f, _, _ = measure.marching_cubes(F, 0, spacing=(VOX,) * 3); v = v + LO
     m = trimesh.Trimesh(v, f[:, ::-1], process=True); c = m.split(only_watertight=False); m = max(c, key=lambda x: len(x.faces))
     if m.volume < 0: m.invert()
     return np.array(m.vertices), np.array(m.faces)
@@ -151,9 +152,9 @@ def tethers(v, f):
             if len(c): c = c[np.argsort(-np.abs(v[c, 1] - v[a, 1]))[:max(3, len(c) // 6)]]; c = rng.choice(c, min(4, len(c)), replace=False); P += [(a, j) for j in c]; D += list(dm[i][c] * .985)
     return np.array(P), np.array(D)
 
-def drape(v, f, B, thick=.004, body_thick=None, pin=None, bend=.25, stretch=1., comp=.18, frames=56, settle=44, sub=8, iters=6, scale=1., mu=.35, ties=None):
+def drape(v, f, B, thick=.004, body_thick=None, pin=None, bend=.25, stretch=1., comp=.18, frames=40, settle=48, sub=8, iters=6, scale=1., mu=.35, ties=None):
     """Simulate from A-pose to the relaxed stand. body_thick: extra clearance per body vertex (room for trousers under a shirt)."""
-    pos = [B.pose(t)[:NB] for t in np.linspace(0, 1, 13)]
+    pos = [B.pose(t)[:NB] for t in np.linspace(REST, 1, 13)]
     def at(t): k = min(t * 12, 11.999); i = int(k); return pos[i] * (1 - (k - i)) + pos[i + 1] * (k - i)
     e, c = edges(f); L = np.linalg.norm(v[e[:, 0]] - v[e[:, 1]], axis=1) * scale
     opp = {}

@@ -8,6 +8,9 @@ import { clashes, wrongFor } from '../src/lib/rules';
 import { dayOccasion } from '../src/lib/desk';
 import { planWeek } from '../src/screens/Planner';
 import { assetFor, truth, wornAs } from '../src/twin/assets';
+import { BASE_CM, FACES, cleanShape, warp, type Shape } from '../src/twin/shape';
+import { lookOf } from '../src/twin/Twin3D';
+import { fabricFile } from '../src/twin/materials';
 import { preflight, readError } from '../src/ui/capture';
 import { readCloth, splits } from '../src/lib/look';
 import { existsSync, readFileSync } from 'node:fs';
@@ -103,3 +106,17 @@ describe('garment classifier', () => {
   it('gives probabilities that add up, and combines them by category', () => { const v = new Float32Array(1280).fill(1 / Math.sqrt(1280)), d = classify([v], h); expect(d.best.reduce((a, b) => a + b.p, 0)).toBeCloseTo(1, 5); expect(d.best[0].p).toBeGreaterThanOrEqual(d.best[1].p); expect(groups(d.best).reduce((a, b) => a + b.p, 0)).toBeCloseTo(1, 5); });
 });
 describe('Scene', () => { it('is switched off', () => expect(FLAGS.scene).toBe(false)); });
+
+describe('the 3D Twin', () => {
+  const k = { waist: 1.12, hip: 0.86, shoulder: 1.55, neck: 1.62, z: 0 }, top = (sex: 'male' | 'female', h: Shape) => warp(new Float32Array([0, BASE_CM[sex].model / 100, 0]), h, k, sex)[1] * 100;
+  it('stands exactly as tall as the slider says, whatever the leg length', () => { for (const sex of ['male', 'female'] as const) for (const height of [142, 160, 181, 203]) for (const legs of [-1, 0, 1]) expect(top(sex, { height, legs })).toBeCloseTo(height, 0); expect(top('male', {})).toBeCloseTo(BASE_CM.male.normal, 0); });
+  it('keeps the feet on the floor and both sides the same', () => { const v = warp(new Float32Array([0.1, 0, 0.05, 0.16, 1.1, 0.1, -0.16, 1.1, 0.1]), { height: 190, waist: 1, hips: -0.5, shoulders: 1 }, k, 'male'); expect(v[1]).toBe(0); expect(v[3]).toBeCloseTo(-v[6], 5); expect(v[4]).toBeCloseTo(v[7], 5); });
+  it('ignores damaged proportions and faces from an old save', () => { expect(cleanShape({ height: 900, waist: 'x', nose: -7, junk: 1 })).toEqual({ height: 205, nose: -1 }); expect(cleanShape(null)).toEqual({}); const s = revive({ v: 1, profile: { build: 'broad', facial: 'beard', hairStyle: 'curly', face: 'zz' } }); expect(s.profile).toMatchObject({ build: 'broad', facial: 'beard', hairStyle: 'curly', face: 'a', shape: {} }); });
+  it('gives an older save a hairstyle its body has', () => { const st = (body: 'male' | 'female', hairStyle: string) => { const s = fresh(); s.profile = { ...s.profile, body, hairStyle }; return lookOf(s).hairStyle; }; expect(st('male', 'bob')).toBe('long'); expect(st('female', 'quiff')).toBe('short'); expect(st('female', 'bun')).toBe('bun'); });
+  it('ships every face, hairstyle, beard and fabric it offers', () => {
+    const src = readFileSync('src/twin/TwinLab.tsx', 'utf8'), has = (p: string) => expect(existsSync('public/twin/' + p), p).toBe(true);
+    for (const sex of ['male', 'female'] as const) { FACES.forEach(([f]) => has(`${sex}/face-${f}.webp`)); const row = src.match(new RegExp(`  ${sex}: \\[(.*)\\],`))![1]; for (const [, h] of row.matchAll(/\['(\w+)',/g)) if (h !== 'none') has(`${sex}/hair-${h}.glb`); }
+    for (const b of ['stubble', 'trim', 'beard', 'moustache']) { has(`male/over-${b}.webp`); if (b !== 'stubble') has(`male/hair-${b}.glb`); }
+    for (const kind of Object.keys(KINDS) as Kind[]) for (const material of ['Cotton', 'Linen', 'Denim', 'Wool', 'Leather', 'Knit', 'Polyester', 'Silk', 'Suede', 'Corduroy', 'Canvas']) has(fabricFile({ kind, material }));
+  });
+});

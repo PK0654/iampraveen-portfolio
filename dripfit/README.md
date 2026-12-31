@@ -31,7 +31,7 @@ Import the repository and set **Root Directory** to `dripfit`. `vercel.json` set
 | `src/lib/store.ts` | App state in `localStorage` |
 | `src/lib/images.ts` | Photos in IndexedDB, colour reading |
 | `src/data/` | Colours, categories, basics, sample people, feature status, feature switches |
-| `public/twin/`, `public/vision/` | 3D models (29 MB, loaded one at a time) and vision models (28 MB, loaded when you add a photo) |
+| `public/twin/`, `public/vision/` | 3D models and textures (about 48 MB in all; an outfit loads about 5 MB, only when shown) and vision models (28 MB, loaded when you add a photo) |
 | `tools/` | Scripts that rebuild those two folders |
 
 To bring the Scene tab back, set `scene: true` in `src/data/flags.ts`.

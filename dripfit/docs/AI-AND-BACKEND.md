@@ -6,7 +6,7 @@ The app never pretends one of these is working. The same list is in **You > Sett
 |---|---|---|---|
 | Your exact garment in 3D | 3D service | Your Twin wears a fitted 3D garment of the same type, in your piece’s colour, pattern and fabric. A chest graphic is copied from your photo. It is labelled approximate everywhere. | A photo-to-3D garment service, or a 3D artist, that returns a GLB fitted to the DRIPFIT body. The Twin loads garments by file, so finished models drop straight in. |
 | Try-on with your own photo | AI service | Try outfits on your 3D Twin, with your build, skin and hair. | A virtual try-on image model behind a server function, image storage, and consent handling for body photos. |
-| Your own face on the Twin | 3D service | You choose skin, hair, eyes and facial hair. The face itself is a general one. | A selfie-to-3D-head service, with consent and deletion of face data. |
+| Your own face on the Twin | 3D service | You choose build, height, proportions, one of five face shapes, skin, hair, eyes and facial hair. The faces are made up, not yours. | A selfie-to-3D-head service, with consent and deletion of face data. |
 | Studio redraw and automatic garment detection | AI service | Garments are cut out on your device. For photos with many pieces, you box each one. You can correct any cut-out by hand. | A model that finds every garment in a photo, and an image model to redraw creased or hidden parts, called from a server function. |
 | Brand, material and finer tagging | AI service | Category, subcategory, colour and pattern are read on your device, and you confirm when it is unsure. Material and brand are yours to set. | A vision model that returns pattern, material and brand. |
 | Open-ended chat with Stylo | AI service | Stylo reads occasion, weather, colours and garment words, then ranks real outfits with styling rules. | A language model behind a server function, with your wardrobe as context and the current rules as guardrails. |
@@ -15,13 +15,14 @@ The app never pretends one of these is working. The same list is in **You > Sett
 | Accounts and sync | Backend | Everything is saved in this browser. Back up and restore with a file. | Sign-in, a database and image storage. |
 | Real friends, feed, messages and marketplace | Backend | Sample profiles, and listings that stay on your device. | Accounts, a social database, moderation and reporting tools, and payments for the marketplace. |
 | Morning outfit notifications | Backend | Today’s outfit is waiting on the Today screen when you open DRIPFIT. | Push notifications sent from a server. |
+| Photographic realism | 3D artist or scan library | A real 3D person with photo-textured synthetic faces, scanned fabric detail and simulated folds. Up close, hair, hands and some collars still look computer made. | Scanned Indian heads and bodies with 4K skin maps, groomed hair cards, and garments sewn in Marvelous Designer or CLO. The loader and the fitting stay as they are. |
 
 The last social row is switched off with the Scene tab.
 
 ## Where each one plugs in
 
 - **Your exact garment in 3D:** `src/twin/assets.ts` loads one GLB per garment type. Each item can carry its own `model` address, and `registerItemModel()` sets it. Build the file as in `tools/README.md`; the Twin then wears it and stops calling that piece approximate.
-- **Your own face:** replace the head in `public/twin/<sex>/body.glb`, or load a person's head as one more part in `src/twin/engine.ts`.
+- **Your own face:** a face is one 1024 px WebP on the head's second UV set (`public/twin/<sex>/face-<id>.webp`) plus an optional shape morph in `body.glb`. A selfie service would return those two, and `src/twin/engine.ts` would load them by id.
 - **Tagging:** `detect()` in `src/lib/vision.ts` returns garment types with probabilities. A server model can return the same shape.
 - **Stylo:** `understand()` and `reply()` in `src/lib/engine.ts`. Keep `build()` as the ranker, so a language model can only suggest clothes the person owns.
 - **Drip DNA:** `readFace()` in `src/lib/images.ts` samples pixels and `readDna()` in `src/lib/dna.ts` applies seasonal colour rules. No model is involved, and lighting affects the result.
