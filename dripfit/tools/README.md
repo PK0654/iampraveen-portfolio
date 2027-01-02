@@ -5,7 +5,7 @@ These rebuild the two generated asset folders. The app doesn't need them to run.
 ## `twin/` makes `public/twin`
 
 1. `body.py` builds the two bodies and their five builds from the MakeHuman base mesh (CC0).
-2. `garments.py <male|female> <kind…>` shapes each garment around the body and settles it with a cloth simulation (`cloth.py`).
+2. `garments.py <male|female> <kind…>` shapes each garment around the body and settles it with a cloth simulation (`cloth.py`). Tops, trousers, skirts and outerwear also get two sets of photo coordinates per point (`_PA`, `_PB`, made by `panels()`): where that point sits on the flat garment. The app uses them to lay the owner's photo on the model. `SHAPES` lists extra cuts of a kind, such as `shirt-short` or `jeans-wide`; `tailor()` in `src/twin/assets.ts` chooses between them.
 3. `face.py` turns a head-and-shoulders portrait, rendered to line up with our own head, into an even-lit face texture on the head's second UV set. It also writes the beard overlays and the pore map. The portraits are synthetic.
 4. `skin.py <male|female> [hair style…]` paints skin and grows hair and beards.
 5. `node pack.mjs <in> <out>` compresses the GLB files.

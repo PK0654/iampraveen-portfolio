@@ -2,7 +2,8 @@ import { Brush, Check, Crop, Eraser, Pointer, RotateCw, Undo2, X } from 'lucide-
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { crop } from '../lib/images';
-import { apply, smartCut, type Box, type Cut } from '../lib/vision';
+import { maskAt } from '../lib/reader';
+import { apply, type Box, type Cut } from '../lib/vision';
 import { toast } from '../lib/store';
 import { tap } from '../lib/feel';
 
@@ -27,7 +28,7 @@ export default function CutEditor({ src: first, cut, onDone, onClose }: { src: H
     if (on) setBox((q) => { const rx = r / W, ry = r / H, x0 = Math.max(0, Math.min(q.x, b.x - rx)), y0 = Math.max(0, Math.min(q.y, b.y - ry)), x1 = Math.min(1, Math.max(q.x + q.w, b.x + rx)), y1 = Math.min(1, Math.max(q.y + q.h, b.y + ry)); return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 }; });
     setRev((v) => v + 1);
   };
-  const pick = async (p: { x: number; y: number }) => { if (busy) return; setBusy(true); try { const c = await smartCut(src, p); if (c) { save(); mask.current = c.mask.a.slice(); setBox(grow(c.box)); setBare(true); setRev((v) => v + 1); tap('good'); } else toast('I couldn’t find an outline there. Try the middle of the piece, or paint it in.'); } catch { toast('The cut-out tool could not load. You can still crop and paint.'); } setBusy(false); };
+  const pick = async (p: { x: number; y: number }) => { if (busy) return; setBusy(true); try { const m = await maskAt(src, p), c = m && apply(src, m); if (c) { save(); mask.current = c.mask.a.slice(); setBox(grow(c.box)); setBare(true); setRev((v) => v + 1); tap('good'); } else toast('I couldn’t find an outline there. Try the middle of the piece, or paint it in.'); } catch { toast('The cut-out tool could not load. You can still crop and paint.'); } setBusy(false); };
   const down = (e: React.PointerEvent) => {
     const k = (e.target as HTMLElement).dataset.h, p = pos(e); if (mode === 'crop') { if (k) { (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId); save(); grab.current = { k, ...p, b: box }; } return; }
     if (mode === 'pick') { if (p.x >= 0 && p.x <= 1 && p.y >= 0 && p.y <= 1) void pick(p); return; } (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId); save(); setBare(true); stroke.current = p; paint(p, p);

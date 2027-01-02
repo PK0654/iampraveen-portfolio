@@ -3,7 +3,7 @@ import { RotateCcw, ZoomIn, ZoomOut } from 'lucide-react';
 import { useStore, type Item, type State } from '../lib/store';
 import { Flat } from '../ui/kit';
 import type { Look, Stage } from './engine';
-import { TwinNote } from './TwinNote';
+import { TwinNote, TwinPhotos } from './TwinNote';
 
 type Who = Pick<State, 'profile' | 'dna'>;
 /** Styles an older save may hold that this body does not have. */
@@ -40,6 +40,7 @@ export default function Twin3D({ items = [], who, controls = true, className = '
     {busy && !err && <div className="t3d-load" role="status"><span className="tapeload" /><span>Fitting…</span></div>}
     {err && <div className={'t3d-err' + (items.length ? ' has' : '')} role="alert">{items.length > 0 && <div className="t3d-flat"><Flat items={items} /></div>}<p>{err}{items.length > 0 && ' Here are your clothes instead.'}</p>{gl() && <button className="btn soft sm" onClick={() => { setErr(''); setReady(false); first.current = true; setTry((n) => n + 1); }}>Try again</button>}</div>}
     {!err && lost.length > 0 && <p className="t3d-lost" role="status">No 3D for {lost.join(', ')} right now. The rest of the outfit is on.</p>}
+    {controls && note && !err && <TwinPhotos items={items} />}
     {controls && note && !err && items.length > 0 && <TwinNote items={items} />}
     {controls && !err && <div className="t3d-ctl"><div className="seg sm" role="group" aria-label="Turn the Twin">{(['Front', 'Side', 'Back'] as const).map((l, i) => <button key={l} aria-pressed={side === [0, 1, 2][i] || (i === 1 && side === 3)} className={side === i || (i === 1 && side === 3) ? 'on' : ''} onClick={() => st.current?.face([0, Math.PI / 2, Math.PI][i])}>{l}</button>)}</div>
       <button className="ib" aria-label="Zoom out" onClick={() => { const x = st.current; if (x) x.zoomTo(x.tz / 1.6); }}><ZoomOut /></button><button className="ib" aria-label="Zoom in" onClick={() => { const x = st.current; if (x) x.zoomTo(x.tz * 1.6); }}><ZoomIn /></button><button className="ib" aria-label="Reset the view" onClick={() => { const x = st.current; if (x) { x.zoomTo(1, 0); x.face(0); } }}><RotateCcw /></button></div>}

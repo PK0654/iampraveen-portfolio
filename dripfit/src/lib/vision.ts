@@ -5,12 +5,13 @@
  */
 import type { ImageEmbedder, InteractiveSegmenter } from '@mediapipe/tasks-vision';
 import { CATEGORIES, KINDS, type Audience, type Kind } from '../data/taxonomy';
+import { newCanvas, offPage } from './canvas';
 import { crop, floodFill } from './images';
 import { twoLegs } from './look';
 
-const asset = (f: string) => new URL('vision/' + f, document.baseURI).href;
+const asset = (f: string) => new URL('vision/' + f, offPage ? self.location.href.replace(/(assets|src\/lib)\/[^/]*$/, '') : document.baseURI).href;
 const files = { wasmLoaderPath: '', wasmBinaryPath: '' };
-const lib = () => { files.wasmLoaderPath = asset('vision_wasm_internal.js'); files.wasmBinaryPath = asset('vision_wasm_internal.wasm'); return import('@mediapipe/tasks-vision'); };
+const lib = () => { files.wasmLoaderPath = asset(offPage ? 'vision_wasm_module_internal.js' : 'vision_wasm_internal.js'); files.wasmBinaryPath = asset('vision_wasm_internal.wasm'); return import('@mediapipe/tasks-vision'); };
 const lazy = <X,>(make: () => Promise<X>) => { let p: Promise<X> | null = null; return () => (p ??= make().catch((e) => { p = null; throw e; })); };
 const segmenter = lazy<InteractiveSegmenter>(async () => { const m = await lib(); return m.InteractiveSegmenter.createFromOptions(files, { baseOptions: { modelAssetPath: asset('segment.tflite'), delegate: 'CPU' }, outputCategoryMask: false, outputConfidenceMasks: true }); });
 const embedder = lazy<ImageEmbedder>(async () => { const m = await lib(); return m.ImageEmbedder.createFromOptions(files, { baseOptions: { modelAssetPath: asset('embed.tflite'), delegate: 'CPU' }, runningMode: 'IMAGE', l2Normalize: true }); });
@@ -19,8 +20,8 @@ export type Net = Head & { A: Int8Array; B: Int8Array };
 const bytes = (b: string) => Int8Array.from(atob(b), (c) => c.charCodeAt(0));
 export const openHead = (h: Head): Net => ({ ...h, A: bytes(h.a), B: bytes(h.b) });
 const head = lazy(async () => openHead((await (await fetch(asset('garments.json'))).json()) as Head));
-/** Start loading in the background as soon as a person opens Add. */
-export const warmUp = () => { void segmenter().catch(() => 0); void embedder().catch(() => 0); void head().catch(() => 0); };
+/** Load both models and the classifier. Resolves when they are ready, and fails if none of them will run here. */
+export const loadVision = async () => { const r = await Promise.allSettled([segmenter(), embedder(), head()]); if (r.every((x) => x.status === 'rejected')) throw (r[0] as PromiseRejectedResult).reason; if (offPage && r.some((x) => x.status === 'rejected')) throw new Error('A model did not load in the background.'); };
 
 export type Mask = { w: number; h: number; a: Float32Array };
 export type Cut = { canvas: HTMLCanvasElement; mask: Mask; box: Box; touches: string[] };
@@ -100,8 +101,8 @@ export function apply(src: HTMLCanvasElement, mask: Mask, box?: Box, soft = true
   const col = new Uint8ClampedArray(d); for (let pass = 0; pass < 3; pass++) for (let y = 1; y < H - 1; y++) for (let x = 1; x < W - 1; x++) { const i = y * W + x; if (m.a[i] <= 0.02 || m.a[i] >= 0.96) continue; let b = i, v = m.a[i]; for (const q of [i - 1, i + 1, i - W, i + W]) if (m.a[q] > v) { v = m.a[q]; b = q; } if (b !== i) { col[i * 4] = col[b * 4]; col[i * 4 + 1] = col[b * 4 + 1]; col[i * 4 + 2] = col[b * 4 + 2]; } }
   for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const i = y * W + x; let a = m.a[i]; if (bx && (x < bx.x || x >= bx.X || y < bx.y || y >= bx.Y)) a = 0; if (a > 0.25) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; } d[i * 4] = col[i * 4]; d[i * 4 + 1] = col[i * 4 + 1]; d[i * 4 + 2] = col[i * 4 + 2]; d[i * 4 + 3] = a * 255; }
   if (x1 <= x0 || y1 <= y0) return null;
-  const all = document.createElement('canvas'); all.width = W; all.height = H; all.getContext('2d', { willReadFrequently: true })!.putImageData(im, 0, 0);
-  const pad = Math.round(Math.max(x1 - x0, y1 - y0) * 0.035), o = document.createElement('canvas'); o.width = x1 - x0 + 1 + pad * 2; o.height = y1 - y0 + 1 + pad * 2; o.getContext('2d', { willReadFrequently: true })!.drawImage(all, x0, y0, x1 - x0 + 1, y1 - y0 + 1, pad, pad, x1 - x0 + 1, y1 - y0 + 1);
+  const all = newCanvas(W, H); all.getContext('2d', { willReadFrequently: true })!.putImageData(im, 0, 0);
+  const pad = Math.round(Math.max(x1 - x0, y1 - y0) * 0.035), o = newCanvas(x1 - x0 + 1 + pad * 2, y1 - y0 + 1 + pad * 2); o.getContext('2d', { willReadFrequently: true })!.drawImage(all, x0, y0, x1 - x0 + 1, y1 - y0 + 1, pad, pad, x1 - x0 + 1, y1 - y0 + 1);
   const t = 2, side = (f: (i: number) => number, n: number) => { let c = 0; for (let i = 0; i < n; i++) if (m.a[f(i)] > 0.6) c++; return c / n > 0.05; }, touches = [side((i) => t * W + i, W) && 'top', side((i) => (H - 1 - t) * W + i, W) && 'bottom', side((i) => i * W + t, H) && 'left', side((i) => i * W + W - 1 - t, H) && 'right'].filter((x): x is string => !!x);
   return { canvas: o, mask: m, box: { x: x0 / W, y: y0 / H, w: (x1 - x0 + 1) / W, h: (y1 - y0 + 1) / H }, touches };
 }
@@ -111,7 +112,7 @@ export async function smartCut(src: HTMLCanvasElement, tap?: { x: number; y: num
 export type Guess = { kind: Kind; p: number };
 export type Detection = { best: Guess[]; sure: boolean; from: 'model' | 'shape'; /** the category is clear but the type inside it needs a look */ loose?: boolean };
 /** Fit a picture into a white square without stretching it: the exact framing the classifier was trained on. */
-export function squareUp(c: HTMLCanvasElement, n = 224) { const o = document.createElement('canvas'); o.width = o.height = n; const g = o.getContext('2d', { willReadFrequently: true })!, k = n / Math.max(c.width, c.height); g.fillStyle = '#fff'; g.fillRect(0, 0, n, n); g.imageSmoothingQuality = 'high'; g.drawImage(c, (n - c.width * k) / 2, (n - c.height * k) / 2, c.width * k, c.height * k); return o; }
+export function squareUp(c: HTMLCanvasElement, n = 224) { const o = newCanvas(n, n); const g = o.getContext('2d', { willReadFrequently: true })!, k = n / Math.max(c.width, c.height); g.fillStyle = '#fff'; g.fillRect(0, 0, n, n); g.imageSmoothingQuality = 'high'; g.drawImage(c, (n - c.width * k) / 2, (n - c.height * k) / 2, c.width * k, c.height * k); return o; }
 export async function embed(c: HTMLCanvasElement) { const e = await embedder(); return Float32Array.from(e.embed(squareUp(c)).embeddings[0].floatEmbedding!); }
 /** A small network on top of the image embedding, trained for DRIPFIT on real clothes (docs/CLASSIFIER.md). It looks at the photo and at the cut-out and combines both views. */
 export function classify(v: Float32Array[], h: Net): Detection {

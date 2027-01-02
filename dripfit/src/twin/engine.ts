@@ -6,11 +6,14 @@ import type { Build, Item } from '../lib/store';
 import { shade } from '../lib/color';
 import { cloth, eye, fabricFile, hair, skin, type Part, type Reveal, type Sway } from './materials';
 import { shapeKey, warp, type Marks, type Shape } from './shape';
-import { assetFor, twinUrl, wornAs, type Worn } from './assets';
-import { graphicOf, printOf, swatchOf } from './swatch';
+import { assetFor, tailor, twinUrl, wornAs, type Worn } from './assets';
+import { graphicOf, photoOf, printOf, swatchOf } from './swatch';
+import type { Read } from './photo';
 
 export type Look = { sex: 'male' | 'female'; build: Build; skin: string; hair: string; eyes: string; hairStyle: string; beard: string; face: string; shape: Shape; items: Item[] };
-type Prim = { base: Float32Array; morph: Record<string, Float32Array>; index: ArrayLike<number>; uv: T.BufferAttribute; mat: T.BufferAttribute; part: Part; ids?: Uint16Array; aM?: T.BufferAttribute; face?: T.BufferAttribute };
+type Prim = { base: Float32Array; morph: Record<string, Float32Array>; index: ArrayLike<number>; uv: T.BufferAttribute; mat: T.BufferAttribute; part: Part; ids?: Uint16Array; aM?: T.BufferAttribute; face?: T.BufferAttribute; /** where each point sits on the flat garment, see panels() in tools/twin/garments.py */ aA?: T.BufferAttribute; aB?: T.BufferAttribute };
+/** Sizes of the model in metres, to hold against the photo. */
+type Size = { kind: 'top'; hem: number; pit: number; top: number; chest: number; sleeve: number } | { kind: 'legs'; hem: number; crotch: number; top: number; waist: number; cuff: number };
 type Model = { prims: Prim[]; covers?: Uint8Array; extras: Record<string, unknown> };
 const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder), files = new Map<string, Promise<Model>>(), geos = new Map<string, T.BufferGeometry[]>();
 
@@ -27,7 +30,8 @@ function load(path: string): Promise<Model> {
         const names = (extras.targetNames as string[]) ?? Object.keys(m.morphTargetDictionary ?? {}), morph: Record<string, Float32Array> = {}; (m.geometry.morphAttributes.position ?? []).forEach((a, i) => { morph[names[i] ?? i] = floats(a as T.BufferAttribute, k); });
         const mat = plain(m.geometry.attributes._mat as T.BufferAttribute, 4), isBody = path.endsWith('body.glb');
         const aM = isBody || path.includes('/hair-') ? undefined : new T.BufferAttribute(Float32Array.from({ length: mat.count * 4 }, (_, i) => (i % 4 === 3 ? (Math.round(mat.getX(i >> 2) * 255) & 31) / 31 : mat.getComponent(i >> 2, 1 + (i % 4)))), 4), f1 = m.geometry.attributes.uv1 as T.BufferAttribute | undefined;
-        prims.push({ aM, face: f1 ? plain(f1, 2) : undefined, base, morph, index: m.geometry.index!.array, uv: plain(m.geometry.attributes.uv as T.BufferAttribute, 2), mat, part: (Math.round(mat.getX(0) * 255) >> 5) as Part, ids: isBody && !prims.length ? Uint16Array.from({ length: mat.count }, (_, i) => Math.round(mat.getX(i) * 255) + 256 * Math.round(mat.getY(i) * 255)) : undefined });
+        const A = m.geometry.attributes._pa as T.BufferAttribute | undefined, B = m.geometry.attributes._pb as T.BufferAttribute | undefined;
+        prims.push({ aA: A && plain(A, 4), aB: B && plain(B, 3), aM, face: f1 ? plain(f1, 2) : undefined, base, morph, index: m.geometry.index!.array, uv: plain(m.geometry.attributes.uv as T.BufferAttribute, 2), mat, part: (Math.round(mat.getX(0) * 255) >> 5) as Part, ids: isBody && !prims.length ? Uint16Array.from({ length: mat.count }, (_, i) => Math.round(mat.getX(i) * 255) + 256 * Math.round(mat.getY(i) * 255)) : undefined });
       });
       const c = extras.covers as string | undefined; return { prims, extras, covers: c ? Uint8Array.from(atob(c), (x) => x.charCodeAt(0)) : undefined };
     });
@@ -41,11 +45,15 @@ const clear = () => { const t = new T.DataTexture(new Uint8Array([128, 128, 255,
 const mixOf = (l: Look, under: boolean): [string, number][] => { const o: [string, number][] = [[l.build, 1]]; if (l.face !== 'a') o.push(['face-' + l.face, 1]); for (const k of ['nose', 'lips', 'jaw', 'eyesize'] as const) if (l.shape[k]) o.push([k, l.shape[k]!]); if (under) o.push(['under', 1]); return o; };
 const blend = (p: Prim, mix: [string, number][]) => { const v = p.base.slice(); for (const [n, w] of mix) { const a = p.morph[n]; if (a) for (let i = 0; i < v.length; i++) v[i] += a[i] * w; } return v; };
 /** Pieces with no lower sleeve stay put when the arms swing out. */
-const STILL = /\/(dress|skirt|tee|tank|polo|camp|gilet|jeans|chinos|trousers|cargos|joggers|shorts|dhoti)\.glb$/;
+const STILL = /\/(dress|skirt|tee|tee-loose|shirt-short|tank|polo|camp|gilet|(jeans|chinos|trousers|cargos|joggers|shorts|dhoti)(-\w+)?)\.glb$/;
+/** How much longer or shorter the real piece is than the model, going by its photo. Kept within what the drape can take. */
+const lengthOf = (r: Read | null | undefined, s: Size | undefined) => { if (!r || !s || r.kind !== s.kind) return 1; if (s.kind === 'top') return Math.round(Math.min(1.14, Math.max(0.86, (r.length * s.chest - (s.top - s.pit)) / (s.pit - s.hem))) * 50) / 50;
+  // full-length trousers are bought to fit the leg, so only a clearly cropped pair is shortened
+  const l = r as { length: number; crotch: number; top: number; w: number }, k = (l.length + (l.crotch - l.top) / l.w) / ((s.top - s.hem) / s.waist); return k > 0.84 ? 1 : Math.round(Math.max(0.6, 1 - (1 - k) * 1.3) * 50) / 50; };
 /** Fit a model to a person (and tuck it under a jacket). Done once on the CPU, then cached. */
-function fit(path: string, m: Model, l: Look, k: Marks, under: boolean) {
-  const mix = mixOf(l, under), shape = STILL.test(path) ? { ...l.shape, arms: 0 } : l.shape, key = `${path}|${l.sex}|${mix.join()}|${shapeKey(l.shape)}`; let g = geos.get(key); if (g) return g;
-  g = m.prims.map((p) => { const v = warp(blend(p, mix), shape, k, l.sex), o = new T.BufferGeometry(); o.setAttribute('position', new T.BufferAttribute(v, 3)); o.setAttribute('uv', p.uv); if (p.aM) o.setAttribute('aM', p.aM); if (p.face) o.setAttribute('aFace', p.face); o.setIndex(new T.BufferAttribute(p.index as Uint16Array, 1)); o.computeVertexNormals(); weld(o); return o; });
+function fit(path: string, m: Model, l: Look, k: Marks, under: boolean, long = 1) {
+  const mix = mixOf(l, under), shape = STILL.test(path) ? { ...l.shape, arms: 0 } : l.shape, key = `${path}|${l.sex}|${mix.join()}|${shapeKey(l.shape)}|${long}`; let g = geos.get(key); if (g) return g;
+  g = m.prims.map((p) => { const q = blend(p, mix), z = m.extras.size as Size | undefined; if (z && long !== 1) { const y0 = z.kind === 'top' ? z.pit : z.crotch; for (let i = 1; i < q.length; i += 3) if (q[i] < y0) q[i] = y0 + (q[i] - y0) * long; } const v = warp(q, shape, k, l.sex), o = new T.BufferGeometry(); o.setAttribute('position', new T.BufferAttribute(v, 3)); o.setAttribute('uv', p.uv); if (p.aM) o.setAttribute('aM', p.aM); if (p.aA) { o.setAttribute('aA', p.aA); o.setAttribute('aB', p.aB!); } if (p.face) o.setAttribute('aFace', p.face); o.setIndex(new T.BufferAttribute(p.index as Uint16Array, 1)); o.computeVertexNormals(); weld(o); return o; });
   if (geos.size > 50) { const k = geos.keys().next().value!; geos.get(k)!.forEach((x) => x.dispose()); geos.delete(k); } geos.set(key, g); return g;
 }
 /** Hair grows from the scalp: every strand follows the point of the head it is rooted in, whatever the face or build. */
@@ -98,7 +106,7 @@ const BOTTOMS = ['jeans', 'chinos', 'trousers', 'cargos', 'joggers', 'shorts', '
 function dressed(l: Item[]): Worn[] { const seen = new Set<string>(), out: Worn[] = []; for (const i of l) for (const w of wornAs(i)) { const at = BOTTOMS.includes(w.kind) ? 'bottom' : TOPS.includes(w.kind) ? 'top' : OUTER.includes(w.kind) ? 'outer' : SHOES.includes(w.kind) ? 'shoes' : w.kind in HATS ? 'hat' : w.kind; if (seen.has(at) || (at === 'bottom' && seen.has('dress'))) continue; seen.add(at); if (w.kind === 'dress') { seen.add('bottom'); seen.add('dress'); const b = out.findIndex((x) => BOTTOMS.includes(x.kind)); if (b >= 0) out.splice(b, 1); } out.push(w); } return out; }
 /** Fuller builds carry their arms a little wider. */
 const posed = (l: Look): Look => (l.build === 'big' ? { ...l, shape: { ...l.shape, arms: l.sex === 'female' ? 0.04 : 0.015 } } : l);
-export const lookKey = (l: Look) => [l.sex, l.build, l.face, shapeKey(l.shape), l.skin, l.hair, l.eyes, l.hairStyle, l.beard, ...l.items.map((i) => [i.id, i.kind, i.color, i.color2, i.pattern, i.material, i.img, i.model, i.print].join(':')).sort()].join('|');
+export const lookKey = (l: Look) => [l.sex, l.build, l.face, shapeKey(l.shape), l.skin, l.hair, l.eyes, l.hairStyle, l.beard, ...l.items.map((i) => [i.id, i.kind, i.color, i.color2, i.pattern, i.material, i.img, i.model, i.print, i.cut].join(':')).sort()].join('|');
 
 export class Stage {
   scene = new T.Scene(); cam = new T.PerspectiveCamera(15, 1, 0.5, 40); rig = new T.Group(); body = new T.Group(); clothes = new Map<string, T.Group>(); hairG: T.Group | null = null;
@@ -119,17 +127,18 @@ export class Stage {
     l = posed(l);
     const k = lookKey(l); if (k === this.key) return; const mine = ++this.token, slow = this.key ? setTimeout(() => mine === this.token && this.setBusy(true), 160) : (this.setBusy(true), 0);
     try {
-      let items = dressed(l.items);
+      let items = dressed(l.items); const shots = new Map(await Promise.all(items.map(async (i) => [i.id + i.kind, await photoOf(i)] as const))), cutOf = new Map<Item, string>();
+      items = items.map((i) => { const ph = shots.get(i.id + i.kind), t = tailor(i, ph?.read ?? null); shots.set(t.item.id + t.item.kind, ph ?? null); cutOf.set(t.item, t.shape); return t.item; }); const pathOf = (i: Worn) => assetFor(l.sex, i, cutOf.get(i)); if (mine !== this.token) return;
       const hairy = l.beard !== 'none' && l.sex === 'male', hp = `${l.sex}/hair-${l.hairStyle}.glb`, bp = `male/hair-${l.beard}.glb`;
-      const [bodyM, sk, mk, fc, ov, pr, hr, brd, ...got] = await Promise.all([load(`${l.sex}/body.glb`), texture(`${l.sex}/skin.webp`), texture(`${l.sex}/mask.webp`), texture(`${l.sex}/face-${l.face}.webp`).catch(clear), hairy ? texture(`male/over-${l.beard}.webp`).catch(() => null) : null, texture('fabric/pores.webp', true).catch(clear), l.hairStyle === 'none' ? null : load(hp).catch(() => null), hairy && l.beard !== 'stubble' ? load(bp).catch(() => null) : null, ...items.map((i) => load(assetFor(l.sex, i)).catch(() => null))]);
+      const [bodyM, sk, mk, fc, ov, pr, hr, brd, ...got] = await Promise.all([load(`${l.sex}/body.glb`), texture(`${l.sex}/skin.webp`), texture(`${l.sex}/mask.webp`), texture(`${l.sex}/face-${l.face}.webp`).catch(clear), hairy ? texture(`male/over-${l.beard}.webp`).catch(() => null) : null, texture('fabric/pores.webp', true).catch(clear), l.hairStyle === 'none' ? null : load(hp).catch(() => null), hairy && l.beard !== 'stubble' ? load(bp).catch(() => null) : null, ...items.map((i) => load(pathOf(i)).catch(() => { const base = assetFor(l.sex, i); if (pathOf(i) === base) return null; cutOf.set(i, ''); return load(base).catch(() => null); }))]);
       const lost = items.filter((_, i) => !got[i]), ms = got.filter((m): m is Model => !!m); items = items.filter((_, i) => got[i]); if (mine === this.token) this.opt.onMissing?.([...new Set(lost.map((i) => i.name))]);
       const outer = items.find((i) => OUTER.includes(i.kind)), fabs = await Promise.all(items.map((i) => texture(fabricFile(i), true).catch(() => null)));
-      const sw = await Promise.all(items.map((i) => (i.print ? printOf(i.print) : i.img && !['plain', 'graphic'].includes(i.pattern) ? swatchOf(i.img) : null))), dec = await Promise.all(items.map((i) => (i.img && i.pattern === 'graphic' && TOPS.includes(i.kind) ? graphicOf(i.img, i.color) : null)));
+      const sw = await Promise.all(items.map((i) => (shots.get(i.id + i.kind) ? null : i.print ? printOf(i.print) : i.img && !['plain', 'graphic'].includes(i.pattern) ? swatchOf(i.img) : null))), dec = await Promise.all(items.map((i) => (!shots.get(i.id + i.kind) && i.img && i.pattern === 'graphic' && TOPS.includes(i.kind) ? graphicOf(i.img, i.color) : null)));
       if (mine !== this.token) return; renderer(); this.scene.environment = env; this.scene.environmentIntensity = 0.5;
       const bk = [l.sex, l.build, l.face, shapeKey(l.shape), l.skin, l.hair, l.eyes, l.hairStyle, l.beard].join(), changed = bk !== this.bodyKey, first = !this.bodyKey, ex = bodyM.extras as { heights: Record<string, number>; eye: number[]; marks: Marks }, spot = (y: number, z = 0) => warp(new Float32Array([0, y, z]), l.shape, ex.marks, l.sex)[1];
       this.height = spot(ex.heights[l.build] ?? 1.76); this.eyeY = spot(ex.eye[1] + (ex.heights[l.build] ?? ex.heights.regular) - ex.heights.regular); this.sway.value.z = spot(ex.marks.hip); this.lift = items.some((i) => SHOES.includes(i.kind)) ? 0.022 : 0;
       // body, minus the skin that clothes cover
-      const cover = new Uint8Array(Math.ceil(13380 / 8)); ms.forEach((m) => m.covers?.forEach((b, i) => { cover[i] |= b; }));
+      const cover = new Uint8Array(Math.ceil(13380 / 8)), p1 = bodyM.prims[0]; ms.forEach((m, i) => { const z = m.extras.size as Size | undefined, long = lengthOf(shots.get(items[i].id + items[i].kind)?.read, z); let c = m.covers; if (c && z && long < 1) { const y0 = z.kind === 'top' ? z.pit : z.crotch, hem = y0 - (y0 - z.hem) * long + 0.05; c = c.slice(); p1.ids!.forEach((id, v) => { if (p1.base[v * 3 + 1] < hem) c![id >> 3] &= ~(1 << (id & 7)); }); } c?.forEach((b, j) => { cover[j] |= b; }); });
       const gb = fit(`${l.sex}/body.glb`, bodyM, l, ex.marks, false), p0 = bodyM.prims[0], ids = p0.ids!, hid = (i: number) => (cover[ids[i] >> 3] >> (ids[i] & 7)) & 1, ix: number[] = [];
       for (let i = 0; i < p0.index.length; i += 3) { const a = p0.index[i], b = p0.index[i + 1], c = p0.index[i + 2]; if (!(hid(a) && hid(b) && hid(c))) ix.push(a, b, c); }
       const g0 = new T.BufferGeometry(); g0.setAttribute('position', gb[0].attributes.position); g0.setAttribute('normal', gb[0].attributes.normal); g0.setAttribute('uv', gb[0].attributes.uv); g0.setAttribute('aFace', p0.face!); g0.setIndex(ix); g0.setAttribute('aHand', handsOf(p0.base, p0.index));
@@ -145,12 +154,12 @@ export class Stage {
       const inner = items.find((i) => TOPS.includes(i.kind)); (((this.body.children[0] as T.Mesh).material as T.Material).userData.top as { value: T.Color }).value.set(inner?.color ?? '#c9ccd1');
       const hat = items.find((i) => i.kind in HATS); this.hairG?.children.forEach((c) => { const m = c as T.Mesh; if (m.userData.scalp) ((m.material as T.Material).userData.clip as { value: number }).value = hat ? this.eyeY + HATS[hat.kind] - (hat.kind === 'beanie' ? 0.006 : 0.024) : 99; });
       // clothes: keep what stays, wipe in what is new
-      const want = new Map<string, { it: Worn; m: (typeof ms)[number]; sw: (typeof sw)[number]; dc: (typeof dec)[number]; fb: T.Texture | null; under: boolean }>(items.map((it, i) => { const under = !!outer && outer.kind !== 'gilet' && it !== outer; return [`${l.sex}|${l.build}|${l.face}|${shapeKey(l.shape)}|${it.kind}|${it.color}|${it.color2}|${it.pattern}|${it.material}|${it.img ?? ''}|${it.model ?? ''}|${it.print ?? ''}|${under}`, { it, m: ms[i], sw: sw[i], dc: dec[i], fb: fabs[i], under }] as const; }));
+      const want = new Map<string, { it: Worn; m: (typeof ms)[number]; sw: (typeof sw)[number]; dc: (typeof dec)[number]; fb: T.Texture | null; under: boolean }>(items.map((it, i) => { const under = !!outer && outer.kind !== 'gilet' && it !== outer; return [`${l.sex}|${l.build}|${l.face}|${shapeKey(l.shape)}|${it.kind}|${it.color}|${it.color2}|${it.pattern}|${it.material}|${it.img ?? ''}|${it.model ?? ''}|${it.print ?? ''}|${it.cut ?? ''}|${under}`, { it, m: ms[i], sw: sw[i], dc: dec[i], fb: fabs[i], under }] as const; }));
       for (const [id, g] of this.clothes) if (!want.has(id)) { this.rig.remove(g); g.traverse((o) => ((o as T.Mesh).material as T.Material | undefined)?.dispose()); this.clothes.delete(id); }
       for (const [id, { it, m, sw: s, dc, fb, under }] of want) {
-        if (this.clothes.has(id)) continue; const path = assetFor(l.sex, it), g = new T.Group(), gs = fit(path, m, l, ex.marks, under), box = new T.Box3(); gs.forEach((x) => { x.computeBoundingBox(); box.union(x.boundingBox!); });
+        if (this.clothes.has(id)) continue; const path = pathOf(it), shot = shots.get(it.id + it.kind), z = m.extras.size as Size | undefined, unit = z ? (z.kind === 'top' ? z.chest : z.waist) : 0.5, photo = shot && z ? { map: shot.map(), tile: shot.tile, size: [shot.size[0] * unit, shot.size[1] * unit] as [number, number], legs: z.kind === 'legs' } : null, g = new T.Group(), gs = fit(path, m, l, ex.marks, under, lengthOf(shot?.read, z)), box = new T.Box3(); gs.forEach((x) => { x.computeBoundingBox(); box.union(x.boundingBox!); });
         const chest = dc ? { map: dc, box: [-0.185, box.min.y + 0.01, 0.185, this.height * 0.845] as [number, number, number, number], z: 0.02 } : null, r = { value: -9 }; if (animate && !changed && !first && !still()) { r.value = box.max.y + 0.01; this.reveals.add({ r, t: 0, from: box.max.y + 0.01, to: box.min.y - 0.06 }); }
-        gs.forEach((x, i) => { const me = new T.Mesh(x, cloth(it, m.prims[i].part, r, s, LAYER(it.kind) + (under && TOPS.includes(it.kind) && items.some((q) => q.kind === 'skirt') ? 0.022 : 0) + (BOTTOMS.includes(it.kind) ? (m.prims[i].part ? 0.002 : 0) : m.prims[i].part === 3 ? 0.007 : m.prims[i].part ? 0.004 : 0), chest, fb, this.sway)); me.castShadow = me.receiveShadow = m.prims[i].part !== 6; if (OUTER.includes(it.kind)) me.renderOrder = 1; g.add(me); }); this.rig.add(g); this.clothes.set(id, g);
+        gs.forEach((x, i) => { const raw = m.prims[i].part as number, part = (raw === 7 ? 1 : raw) as Part; if (photo && m.prims.some((q) => q.aA) && (raw === 3 || raw === 4)) return; const me = new T.Mesh(x, cloth(it, part, r, s, LAYER(it.kind) + (under && TOPS.includes(it.kind) && items.some((q) => q.kind === 'skirt') ? 0.022 : 0) + (BOTTOMS.includes(it.kind) ? (m.prims[i].part ? 0.002 : 0) : m.prims[i].part === 3 ? 0.007 : m.prims[i].part ? 0.004 : 0), chest, fb, this.sway, m.prims[i].aA ? photo : null)); me.castShadow = me.receiveShadow = m.prims[i].part !== 6; if (OUTER.includes(it.kind)) me.renderOrder = 1; g.add(me); }); this.rig.add(g); this.clothes.set(id, g);
       }
       this.key = k; this.dirty = true; if (this.out) this.tick(); clearTimeout(slow); this.setBusy(false);
     } catch (e) { clearTimeout(slow); if (mine === this.token) { this.setBusy(false); console.error(e); this.opt.onError?.('The 3D model could not load. Check your connection and try again.'); } }

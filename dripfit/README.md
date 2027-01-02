@@ -41,7 +41,8 @@ Menswear is the default audience. Onboarding and Profile also offer women's and 
 ## Two views of an outfit
 
 - **My clothes** shows the owner's own photos. Each picture is found by the item's ID. If a photo is lost, the app says so and never draws a stand-in.
-- **3D preview** shows 3D stand-ins of the same type, colour and pattern, always labelled approximate.
+- **3D preview** lays the cloth from the owner's photo on a 3D model of the same type (`src/twin/photo.ts`), with the original photos beside it. It is always labelled approximate. When a photo's outline can't be matched, the preview uses its colour and pattern and says so (skirts and dhotis always do).
+- **Adding photos** runs in a background worker (`src/lib/photo.worker.ts`, queue in `src/lib/intake.ts`), one photo at a time, with a live count. A photo that fails is listed with its reason and can be retried; the same file is never added twice.
 
 ## Drip Score
 

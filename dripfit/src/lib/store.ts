@@ -13,7 +13,7 @@ export type Item = {
   /** How it fits, if the owner said. How a piece in Others is worn, if it can go in an outfit. */
   cut?: Cut; as?: Slot;
   /** Files made for this one garment, by an artist or a photo-to-3D service. They win over the shared models. */
-  model?: string; print?: string; wears: string[]; created: number; source: 'photo' | 'rack';
+  model?: string; print?: string; /** fingerprint of the photo it came from, so the same photo isn't added twice */ shot?: string; wears: string[]; created: number; source: 'photo' | 'rack';
 };
 export type Placed = { id: string; x: number; y: number; w: number; z: number; lock?: boolean };
 export type Outfit = { id: string; name: string; items: string[]; board?: Placed[]; score: number; occasion?: string; created: number; fav?: boolean; /** made for a planned day and not saved to Fits */ auto?: boolean };
@@ -115,7 +115,8 @@ export function fromRack(p: RackPiece): Item {
   const [, f, w] = KINDS[p.kind];
   return { id: uid(), name: p.name, cat: catForKind(p.kind), kind: p.kind, color: hexOf(p.color), color2: p.color2 && hexOf(p.color2), pattern: p.pattern ?? 'plain', material: p.material, formality: f, warmth: w, wears: [], created: Date.now(), source: 'rack' };
 }
-export function addItems(items: Item[]) {
+export function addItems(all: Item[]) {
+  const here = new Set(state.items.map((i) => i.id)), items = all.filter((i) => !here.has(i.id) && !!here.add(i.id)); if (!items.length) return;
   const first = !state.items.length;
   set((s) => ({ items: [...items, ...s.items] }));
   const p = award(items.length * 5, `Added ${items.length} piece${items.length > 1 ? 's' : ''}`) + (first ? award(20, 'First piece', 'first-item') : 0);

@@ -1,11 +1,14 @@
 import { dist } from './color';
+import { newCanvas, offPage } from './canvas';
 import { useEffect, useState } from 'react';
 import { lab, toHex, type RGB } from './color';
 /* Photos live in IndexedDB, with a memory fallback for private windows. */
 const mem = new Map<string, Blob>(), urls = new Map<string, string>();
 const open = () => new Promise<IDBDatabase>((ok, no) => { const r = indexedDB.open('dripfit', 1); r.onupgradeneeded = () => r.result.createObjectStore('img'); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); });
 async function tx<T>(mode: IDBTransactionMode, f: (s: IDBObjectStore) => IDBRequest<T>): Promise<T> { const db = await open(); return new Promise((ok, no) => { const t = db.transaction('img', mode), r = f(t.objectStore('img')); t.oncomplete = () => { ok(r.result); db.close(); }; t.onerror = t.onabort = () => { no(t.error); db.close(); }; }); }
-export async function putImage(b: Blob, id = 'i' + Math.random().toString(36).slice(2) + Date.now().toString(36)) { mem.set(id, b); try { await tx('readwrite', (s) => s.put(b, id)); } catch { /* stays in memory */ } return id; }
+/** False once a photo could not be written to this device. It then lasts only until the page closes, and the owner is told. */
+export let kept = true;
+export async function putImage(b: Blob, id = 'i' + Math.random().toString(36).slice(2) + Date.now().toString(36)) { mem.set(id, b); try { await tx('readwrite', (s) => s.put(b, id)); } catch { /* stays in memory */ kept = false; } return id; }
 export async function getImage(id: string): Promise<Blob | undefined> { if (mem.has(id)) return mem.get(id); try { const b = await tx<Blob>('readonly', (s) => s.get(id)); if (b) mem.set(id, b); return b; } catch { return undefined; } }
 export async function clearImages() { mem.clear(); urls.clear(); try { await tx('readwrite', (s) => s.clear()); } catch { /* nothing stored */ } }
 export async function imageUrl(id: string) { if (urls.has(id)) return urls.get(id)!; const b = await getImage(id); if (!b) return ''; const u = URL.createObjectURL(b); urls.set(id, u); return u; }
@@ -17,11 +20,11 @@ export const toDataUrl = (b: Blob) => new Promise<string>((ok) => { const r = ne
 export const loadImg = (src: string) => new Promise<HTMLImageElement>((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => no(new Error('This file is not a photo the browser can open.')); i.src = src; });
 export async function toCanvas(src: Blob | string, max = 900) {
   const u = typeof src === 'string' ? src : URL.createObjectURL(src);
-  try { const i = await loadImg(u), k = Math.min(1, max / Math.max(i.naturalWidth, i.naturalHeight)), c = document.createElement('canvas'); c.width = Math.max(1, Math.round(i.naturalWidth * k)); c.height = Math.max(1, Math.round(i.naturalHeight * k)); c.getContext('2d', { willReadFrequently: true })!.drawImage(i, 0, 0, c.width, c.height); return c; }
+  try { const i = await loadImg(u), k = Math.min(1, max / Math.max(i.naturalWidth, i.naturalHeight)), c = newCanvas(Math.max(1, Math.round(i.naturalWidth * k)), Math.max(1, Math.round(i.naturalHeight * k))); c.getContext('2d', { willReadFrequently: true })!.drawImage(i, 0, 0, c.width, c.height); return c; }
   finally { if (typeof src !== 'string') URL.revokeObjectURL(u); }
 }
-export const toBlob = (c: HTMLCanvasElement, type = 'image/png') => new Promise<Blob>((ok, no) => c.toBlob((b) => (b ? ok(b) : no(new Error('Could not save the image.'))), type, 0.9));
-export function crop(c: HTMLCanvasElement, x: number, y: number, w: number, h: number) { const o = document.createElement('canvas'); o.width = Math.max(1, Math.round(w)); o.height = Math.max(1, Math.round(h)); o.getContext('2d', { willReadFrequently: true })!.drawImage(c, x, y, w, h, 0, 0, o.width, o.height); return o; }
+export const toBlob = (c: HTMLCanvasElement, type = 'image/png') => (offPage ? (c as unknown as OffscreenCanvas).convertToBlob({ type, quality: 0.9 }) : new Promise<Blob>((ok, no) => c.toBlob((b) => (b ? ok(b) : no(new Error('Could not save the image.'))), type, 0.9)));
+export function crop(c: HTMLCanvasElement, x: number, y: number, w: number, h: number) { const o = newCanvas(Math.max(1, Math.round(w)), Math.max(1, Math.round(h))); o.getContext('2d', { willReadFrequently: true })!.drawImage(c, x, y, w, h, 0, 0, o.width, o.height); return o; }
 
 /** Plain-background mask: flood in from the edges. Returns null when the background is not plain. Shadows count as background, cloth never does unless it matches the wall. */
 export type Flood = { w: number; h: number; a: Float32Array; /** surely background */ out: Float32Array; /** surely garment: a different colour, not just a shadow */ inn: Float32Array };

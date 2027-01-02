@@ -36,7 +36,8 @@ T.ShaderChunk.tonemapping_pars_fragment = T.ShaderChunk.tonemapping_pars_fragmen
 
 /** Cloth. Colour, pattern and weave are applied here at draw time, so one model serves every colour a person owns. */
 export type Decal = { map: T.Texture; box: [number, number, number, number]; z: number };
-export function cloth(it: Item, part: Part, reveal: Reveal, swatch?: T.Texture | null, layer = 0, decal?: Decal | null, fab?: T.Texture | null, sway?: Sway) {
+export function cloth(it: Item, part: Part, reveal: Reveal, swatch?: T.Texture | null, layer = 0, decal?: Decal | null, fab?: T.Texture | null, sway?: Sway, photo?: { map: T.Texture; tile: T.Texture | null; /** metres */ size: [number, number]; legs: boolean } | null) {
+  swatch = photo ? photo.tile : swatch;
   const shoe = SOLE.includes(it.kind), [ro, sheen] = ROUGH[it.material] ?? ROUGH.Cotton, c = it.color, name = fabricOf(it), [, tile, bump, tone] = FABRIC[name], denim = name === 'denim';
   const second = it.color2 ?? (shoe ? '#f4f3ee' : it.kind === 'watch' ? '#33363c' : it.kind === 'hoodie' || it.kind === 'joggers' ? shade(c, 0.55) : shade(c, -0.35));
   const metal = part === 3 && (METALISH.includes(it.kind) || ['jeans', 'denimjacket', 'cargos'].includes(it.kind));
@@ -49,15 +50,20 @@ export function cloth(it: Item, part: Part, reveal: Reveal, swatch?: T.Texture |
   const cloths = part <= 2 || part === 4, woven = cloths && !['watch', 'glasses'].includes(it.kind) && !(it.kind === 'belt' && part !== 0), pat = cloths && part !== 2 && part !== 4 && !shoe ? PAT[it.pattern === 'graphic' ? 'plain' : it.pattern] ?? 0 : 0, knit = name === 'knit' || (['tee', 'polo', 'henley', 'tank', 'hoodie', 'joggers'].includes(it.kind) && name === 'cotton');
   // stitching: how far in from the edge a seam is sewn, for the cloth itself and for pieces laid on top of it
   const hem = part === 0 ? ({ jeans: 14, chinos: 24, trousers: 0, shorts: 22, cargos: 20, shirt: 7, camp: 14, tee: 17, polo: 17, kurta: 12, denimjacket: 0, overshirt: 9, dress: 14, skirt: 14 } as Record<string, number>)[it.kind] ?? 0 : part === 1 ? (denim ? 2.4 : ['blazer', 'coat', 'trousers', 'dress', 'skirt', 'hoodie', 'puffer'].includes(it.kind) || shoe ? (shoe ? 2 : 0) : 2) : 0;
-  const u = { uLayer: { value: layer }, uPat: { value: pat }, uCol2: { value: new T.Color(it.color2 ?? shade(c, 0.72)) }, uFab: { value: fab ?? null }, uFabK: { value: new T.Vector4(1 / tile, fab && woven ? bump * (knit && name !== 'knit' ? 0.55 : 1) : 0, fab && woven ? tone : 0, part === 2 && !shoe ? 1 : 0) }, uSew: { value: new T.Vector3(hem, part < 2 && !shoe && !['belt', 'scarf', 'tie', 'cap', 'beanie', 'bucket', 'tote', 'backpack', 'crossbody'].includes(it.kind) ? 1 : 0, denim ? 1 : 0) }, uThread: { value: new T.Color(denim ? '#b9853f' : shade(col, c < '#777777' ? 0.14 : -0.1)) }, uFade: { value: it.kind === 'jeans' && denim ? 1 : 0 }, uSway: sway ?? { value: new T.Vector3() }, uLoose: { value: LOOSE[it.kind] ?? 0 },
-    uSw: { value: swatch ?? null }, uHas: { value: swatch && cloths ? 1 : 0 }, uReveal: reveal, uTape: { value: new T.Color('#ffc400') }, uDec: { value: decal?.map ?? null }, uDecOn: { value: decal && part < 2 ? 1 : 0 }, uDecBox: { value: new T.Vector4(...(decal?.box ?? [0, 0, 1, 1])) }, uDecZ: { value: decal?.z ?? 9 } };
+  const u = { uLayer: { value: layer }, uPat: { value: pat }, uCol2: { value: new T.Color(it.color2 ?? shade(c, 0.72)) }, uFab: { value: fab ?? null }, uFabK: { value: new T.Vector4(1 / tile, fab && woven ? bump * (knit && name !== 'knit' ? 0.55 : 1) : 0, fab && woven ? tone * (photo ? 0.45 : 1) : 0, part === 2 && !shoe ? 1 : 0) }, uSew: { value: new T.Vector3(hem, part < 2 && !shoe && !['belt', 'scarf', 'tie', 'cap', 'beanie', 'bucket', 'tote', 'backpack', 'crossbody'].includes(it.kind) ? 1 : 0, denim ? 1 : 0) }, uThread: { value: new T.Color(denim ? '#b9853f' : shade(col, c < '#777777' ? 0.14 : -0.1)) }, uFade: { value: it.kind === 'jeans' && denim && !photo ? 1 : 0 }, uSway: sway ?? { value: new T.Vector3() }, uLoose: { value: LOOSE[it.kind] ?? 0 },
+    uSw: { value: swatch ?? null }, uHas: { value: swatch && cloths ? 1 : 0 }, uSwK: { value: new T.Vector2(1 / (photo?.size[0] ?? 0.24), 1 / (photo?.size[1] ?? 0.24)) }, uPh: { value: photo && cloths ? (photo.legs ? 2 : 1) : 0 }, uPhoto: { value: photo?.map ?? null }, uReveal: reveal, uTape: { value: new T.Color('#ffc400') }, uDec: { value: decal?.map ?? null }, uDecOn: { value: decal && part < 2 ? 1 : 0 }, uDecBox: { value: new T.Vector4(...(decal?.box ?? [0, 0, 1, 1])) }, uDecZ: { value: decal?.z ?? 9 } };
   m.onBeforeCompile = (s) => {
     Object.assign(s.uniforms, u);
-    s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute vec4 aM;varying vec2 vM;varying vec3 vP,vO;varying vec4 vS;uniform vec3 uSway;uniform float uLoose;').replace('#include <begin_vertex>', `#include <begin_vertex>
-vM=uv;vP=position;vS=aM;vO=normal;
+    s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute vec4 aM,aA;attribute vec3 aB;varying vec4 vA;varying vec3 vB;varying vec2 vM;varying vec3 vP,vO;varying vec4 vS;uniform vec3 uSway;uniform float uLoose;').replace('#include <begin_vertex>', `#include <begin_vertex>
+vM=uv;vA=aA;vB=aB;vP=position;vS=aM;vO=normal;
 {float w=uLoose*smoothstep(uSway.z+.22,uSway.z-.42,position.y),a=uSway.x*w,c=cos(a),n=sin(a);transformed.xz=mat2(c,-n,n,c)*transformed.xz;transformed.xz+=normal.xz*uSway.y*w;}`); s.vertexShader = layered(s.vertexShader);
     s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>
-varying vec2 vM;varying vec3 vP,vO;varying vec4 vS;uniform vec3 uSway;uniform float uPat,uHas,uReveal,uFade;uniform vec3 uCol2,uTape,uSew,uThread;uniform vec4 uFabK;uniform sampler2D uSw,uDec,uFab;uniform float uDecOn,uDecZ;uniform vec4 uDecBox;float gThread;${GLSL_NOISE}
+varying vec4 vA;varying vec3 vB;uniform sampler2D uPhoto;uniform float uPh;uniform vec2 uSwK;varying vec2 vM;varying vec3 vP,vO;varying vec4 vS;uniform vec3 uSway;uniform float uPat,uHas,uReveal,uFade;uniform vec3 uCol2,uTape,uSew,uThread;uniform vec4 uFabK;uniform sampler2D uSw,uDec,uFab;uniform float uDecOn,uDecZ;uniform vec4 uDecBox;float gThread;${GLSL_NOISE}
+// the same layout as paint() in photo.ts
+vec4 panel(){float right=step(0.,vP.x),sg=right*2.-1.;vec2 dx=dFdx(vA.xz),dy=dFdy(vA.xz),sx=dFdx(vB.xy),sy=dFdy(vB.xy);
+ if(uPh>1.5){float u=mix(1.-vA.x,vA.x,right);vec2 t=vec2((clamp(u,.01,.99)+right+(vA.y>.5?0.:2.))*.25,vA.z);return textureGrad(uPhoto,t,dx*vec2(.25,1.),dy*vec2(.25,1.));}
+ if(vB.z>.5)return textureGrad(uPhoto,vec2((clamp(vB.x,.01,.99)+right)*.5,.6+.4*clamp(vB.y,.02,.98)),sx*vec2(.5,.4),sy*vec2(.5,.4));
+ return textureGrad(uPhoto,vec2((clamp(.5+.5*sg*vA.x,.004,.996)+(vA.y>.5?0.:1.))*.5,.6*clamp(vA.z,.004,.985)),dx*vec2(.25,.6),dy*vec2(.25,.6));}
 float line(float d,float w){float a=fwidth(d);return clamp((w-abs(d))/max(a,1e-4)+.5,0.,1.)*min(1.,2.*w/max(a,1e-4));}
 float dash(){return smoothstep(.12,.3,abs(fract((vM.x+vM.y)*270.)-.5));}
 float edgeMm(){return vS.y*51.;} float seamMm(){float s=vS.z*51.-25.6;return vS.w<.5?s:s<0.?-25.:25.;}
@@ -70,7 +76,7 @@ mat3 frameOf(vec3 p,vec3 n,vec2 q){vec3 a=dFdx(p),b=dFdy(p);vec2 c=dFdx(q),d=dFd
       .replace('#include <color_fragment>', `#include <color_fragment>
 if(vP.y<uReveal)discard;
 vec2 q=vM;vec3 base=diffuseColor.rgb;vec3 fab=texture2D(uFab,q*uFabK.x).rgb;
-if(uHas>.5&&uPat>.5){base=texture2D(uSw,q/.24).rgb;}
+bool shot=uPh>.5&&vA.w>.5;if(shot)base=panel().rgb;else if(uHas>.5&&uPat>.5)base=texture2D(uSw,q*uSwK).rgb;
 else if(uPat>.5&&uPat<1.5)base=mix(base,uCol2,aa(sin(q.x*6.2832/.026)-.15));
 else if(uPat>1.5&&uPat<2.5)base=mix(base,uCol2,.7*aa(sin(q.x*6.2832/.02)-.94));
 else if(uPat>2.5&&uPat<3.5){float a=aa(sin(q.x*6.2832/.075)-.1),b=aa(sin(q.y*6.2832/.075)-.1);base=mix(base,uCol2,.5*a+.42*b);base=mix(base,base*.6,.6*max(aa(sin(q.x*6.2832/.075+2.2)-.985),aa(sin(q.y*6.2832/.075+2.2)-.985)));}
@@ -94,7 +100,7 @@ float H=height(vM);vec3 dx=dFdx(-vViewPosition),dy=dFdy(-vViewPosition);vec3 r1=
       .replace('#include <opaque_fragment>', `float edge=smoothstep(.02,.0,vP.y-uReveal)*step(-.05,uReveal);outgoingLight=mix(outgoingLight,uTape*1.1,edge);
 #include <opaque_fragment>`);
   };
-  m.defines = { ...m.defines, USE_UV: '' }; m.customProgramCacheKey = () => 'cloth6';
+  m.defines = { ...m.defines, USE_UV: '' }; m.customProgramCacheKey = () => 'cloth8';
   return m;
 }
 
